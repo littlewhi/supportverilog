@@ -1,0 +1,14 @@
+{
+  "scopeName": "source.systemverilog",
+  "patterns": [
+    { "name": "comment.line.double-slash.sv", "match": "//.*$" },
+    { "name": "comment.block.sv", "begin": "/\\*", "end": "\\*/" },
+    { "name": "string.quoted.double.sv", "begin": "\"", "end": "\"",
+      "patterns": [{"match": "\\\\.", "name": "constant.character.escape.sv"}] },
+    { "name": "entity.name.function.preprocessor.sv", "match": "`\\w+" },
+    { "name": "support.function.sv", "match": "\\$[\\w$]+" },
+    { "name": "constant.numeric.sv", "match": "(?:\\b[0-9_]+)?'[sS]?[bBoOdDhH][0-9a-fA-F_xXzZ?]+|'[01xXzZ]|\\b[0-9][0-9_]*\\b" },
+    { "name": "storage.type.sv", "match": "\\b(?:logic|reg|wire|bit|byte|int|longint|shortint|integer|string|real|time|void|signed|unsigned|enum|struct|union|packed|typedef|genvar|input|output|inout|ref|parameter|localparam)\\b" },
+    { "name": "keyword.control.sv", "match": "\\b(?:module|interface|class|package|program|function|task|property|sequence|clocking|covergroup|modport|always(?:_ff|_comb|_latch)?|initial|final|assign|begin|end\\w*|posedge|negedge|generate|for|foreach|if|else|case[xz]?|default|while|repeat|forever|fork|join(?:_any|_none)?|return|break|continue|import|export|assert|assume|cover|automatic|virtual|extends|new|unique|priority)\\b" }
+  ]
+}

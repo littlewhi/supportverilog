@@ -1,0 +1,55 @@
+{
+  "name": "svls-systemverilog",
+  "displayName": "SVLS – SystemVerilog Completion",
+  "description": "SystemVerilog syntax templates, scope-aware completions, ports, parameters and macros via a bundled Python language server.",
+  "version": "0.2.0",
+  "publisher": "local-svls",
+  "repository": { "type": "git", "url": "https://github.com/littlewhi/supportverilog.git" },
+  "engines": { "vscode": "^1.82.0" },
+  "categories": ["Programming Languages", "Snippets"],
+  "main": "./dist/extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": { "supported": false },
+    "virtualWorkspaces": { "supported": false }
+  },
+  "contributes": {
+    "languages": [
+      {
+        "id": "systemverilog",
+        "aliases": ["SystemVerilog", "systemverilog"],
+        "extensions": [".sv", ".svh"],
+        "configuration": "./vscode/language-configuration.json"
+      },
+      {
+        "id": "verilog",
+        "aliases": ["Verilog", "verilog"],
+        "extensions": [".v", ".vh"],
+        "configuration": "./vscode/language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {"language": "systemverilog", "scopeName": "source.systemverilog", "path": "./vscode/systemverilog.tmLanguage.json"},
+      {"language": "verilog", "scopeName": "source.verilog", "path": "./vscode/verilog.tmLanguage.json"}
+    ],
+    "configuration": {
+      "title": "SVLS",
+      "properties": {
+        "svls.pythonPath": {
+          "type": "string",
+          "scope": "machine",
+          "default": "",
+          "description": "Python 3.10+ executable. Defaults to python on Windows and python3 elsewhere. Reload the window after changing this option."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "node vscode/build.js",
+    "package": "node vscode/build.js && vsce package --no-dependencies --allow-missing-repository --skip-license --out svls-systemverilog.vsix"
+  },
+  "devDependencies": {
+    "@vscode/vsce": "4.1.1",
+    "esbuild": "0.28.2",
+    "vscode-languageclient": "9.0.1"
+  }
+}

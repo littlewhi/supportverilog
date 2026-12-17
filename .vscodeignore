@@ -1,0 +1,8 @@
+**
+!package.json
+!README.md
+!dist/extension.js
+!dist/THIRD-PARTY-NOTICES.txt
+!vscode/*.json
+!svls.py
+!svls/*.py
