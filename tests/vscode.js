@@ -47,6 +47,12 @@ async function run() {
     assert(!fields.has('hdr'));
     assert((await query('$dis')).has('$display'));
     assert((await query('`if')).has('`ifdef'));
+    assert((await query('`if')).get('`ifdef else …')?.insertText instanceof vscode.SnippetString);
+    const conditional = '`ifdef FEATURE\nlogic opt_sim;\n`else\nlogic opt_hw;\n`endif\nopt_';
+    const hardware = await query(conditional);
+    assert(hardware.has('opt_hw') && !hardware.has('opt_sim'));
+    const simulation = await query('`define FEATURE 0\n' + conditional);
+    assert(simulation.has('opt_sim') && !simulation.has('opt_hw'));
     const inst = (await query('coun')).get('counter instance …');
     assert(inst?.insertText instanceof vscode.SnippetString);
     assert.match(inst.insertText.value, /\.rst_n\(/);

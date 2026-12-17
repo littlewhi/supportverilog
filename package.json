@@ -2,7 +2,7 @@
   "name": "svls-systemverilog",
   "displayName": "SVLS – SystemVerilog Completion",
   "description": "SystemVerilog syntax templates, scope-aware completions, ports, parameters and macros via a bundled Python language server.",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "publisher": "local-svls",
   "repository": { "type": "git", "url": "https://github.com/littlewhi/supportverilog.git" },
   "engines": { "vscode": "^1.82.0" },

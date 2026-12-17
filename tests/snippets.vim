@@ -20,6 +20,8 @@ function! s:accept(prefix, label, keys) abort
   call assert_false(exists('b:svls_snippet'))
 endfunction
 
+call s:accept('`if', '`ifndef guard …', "FIFO_SVH\<Tab>logic ready;")
+call assert_equal(['  `ifndef FIFO_SVH', '  `define FIFO_SVH', '  ', '  logic ready;', '  ', '  `endif'], getline(14, 19))
 call s:accept('typ', 'typedef struct …', "logic ready;\<Tab>packet_t\<Tab>")
 call assert_equal(['  typedef struct packed {', '    logic ready;', '  } packet_t;'], getline(14, 16))
 

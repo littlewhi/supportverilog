@@ -3,7 +3,7 @@ local M = {}
 function M.start(cmd)
   local bufnr = vim.api.nvim_get_current_buf()
   local dir = vim.fs.dirname(vim.api.nvim_buf_get_name(bufnr))
-  local root = vim.fs.root(bufnr, { '.svls-root', '.git' }) or dir
+  local root = vim.fs.root(bufnr, { '.svls.json', '.svls-root', '.git' }) or dir
   local id = vim.lsp.start({
     name = 'svls',
     cmd = cmd,

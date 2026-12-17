@@ -5,15 +5,21 @@ filetype plugin on
 runtime plugin/svls.vim
 edit examples/top.sv
 call assert_equal('svls#complete', &omnifunc)
-function! Check(prefix, expected)
+function! Check(prefix, expected, ...)
   call setline(14, a:prefix . ' ')
   call cursor(14, strlen(a:prefix) + 1)
   let start = svls#complete(1, '')
   let items = svls#complete(0, strpart(a:prefix, start))
   call assert_true(index(map(items, {_, v -> v.word}), a:expected) >= 0, a:prefix)
+  if a:0
+    call assert_equal(-1, index(items, a:1), a:prefix)
+  endif
 endfunction
 call Check('  alw', 'always_ff')
 call Check('  $dis', '$display')
+call Check('  `if', '`ifdef else …')
+call Check('  `ifdef FEATURE logic opt_sim; `else logic opt_hw; `endif opt_', 'opt_hw', 'opt_sim')
+call Check('  conditional_bus dev(); dev.', 'hw_valid', 'trace_valid')
 call Check('  counter_pkg::I', 'IDLE')
 call Check('  /* 中文😀 */ u_counter.co', 'count')
 call Check('  counter dut (.rs', 'rst_n')

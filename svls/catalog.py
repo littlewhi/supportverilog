@@ -51,6 +51,13 @@ default_nettype resetall line pragma begin_keywords end_keywords
 celldefine endcelldefine unconnected_drive nounconnected_drive __FILE__ __LINE__
 """.split()
 
+CONDITIONAL_SNIPPETS = {
+    "`ifdef": "`ifdef ${1:DEBUG}\n\t$0\n`endif",
+    "`ifndef": "`ifndef ${1:DEBUG}\n\t$0\n`endif",
+    "`ifdef else": "`ifdef ${1:DEBUG}\n\t${2}\n`else\n\t$0\n`endif",
+    "`ifndef guard": "`ifndef ${1:HEADER_SVH}\n`define $1\n\n$0\n\n`endif",
+}
+
 SNIPPETS = {
     "module": "module ${1:name} (\n\tinput logic ${2:clk}\n);\n\t$0\nendmodule",
     "interface": "interface ${1:name};\n\t$0\nendinterface",

@@ -12,6 +12,7 @@ from urllib.request import url2pathname
 
 from .completion import complete, offset
 from .index import Document
+from .preprocess import IDENT
 
 
 def local_path(uri):
@@ -31,27 +32,129 @@ def key(uri):
 class Exports(NamedTuple):
     globals: dict
     macros: dict
+    dependencies: set
+    referenced: set
+
+
+def disk_text(path):
+    try:
+        if path.is_file() and path.stat().st_size <= 2_000_000:
+            return path.read_text(encoding="utf-8-sig", errors="replace")
+    except OSError:
+        pass
+    return None
+
+
+class Project:
+    def __init__(self, root):
+        self.root = root
+        self.resolved_root = root.resolve()
+        self.defines = set()
+        self.dirs = []
+        self.version = None
+        self.refresh()
+
+    def refresh(self):
+        config = self.root / ".svls.json"
+        try:
+            stat = config.stat()
+            version = (stat.st_mtime_ns, stat.st_size)
+        except OSError:
+            version = None
+        if version == self.version:
+            return False
+        try:
+            settings = json.loads(disk_text(config) or "{}")
+            if not isinstance(settings, dict):
+                raise ValueError("expected a JSON object")
+            defines = settings.get("defines", [])
+            dirs = settings.get("includeDirs", [])
+            if not all(isinstance(items, list) and all(isinstance(v, str) for v in items)
+                       for items in (defines, dirs)):
+                raise ValueError("defines and includeDirs must be lists of strings")
+            names = {item.partition("=")[0] for item in defines}
+            if not all(re.fullmatch(IDENT, name) for name in names):
+                raise ValueError("invalid macro name")
+            self.defines = names
+            self.dirs = dirs
+        except ValueError as exc:
+            print(f"svls: ignoring invalid {config}: {exc}", file=sys.stderr)
+        self.version = version
+        return True
 
 
 class Workspace:
     def __init__(self):
         self.open = {}
         self.index = {}
+        self.projects = {}
+        self.dirty = set()
+
+    def project(self, path):
+        if isinstance(path, Path):
+            for parent in path.parents:
+                if parent in self.projects:
+                    return self.projects[parent]
+        elif len(self.projects) == 1:
+            return next(iter(self.projects.values()))
+        return None
+
+    def parse(self, path, text):
+        project = self.project(path)
+        if not project:
+            return Document(text)
+
+        def load(parent, name, dependencies, active):
+            if Path(name).anchor or "\0" in name:
+                return None
+            dirs = [parent.parent] if isinstance(parent, Path) else []
+            dirs.extend(project.root / d for d in project.dirs if not Path(d).anchor)
+            dirs.append(project.root)
+            for folder in dict.fromkeys(dirs):
+                try:
+                    target = (folder / name).resolve()
+                    if not target.is_relative_to(project.resolved_root):
+                        continue
+                except (OSError, ValueError, RuntimeError):
+                    continue
+                dependencies.add(target)
+                if not active:
+                    if target in self.open or target.is_file():
+                        return target, ""
+                    continue
+                source = self.open.get(target)
+                if source is None:
+                    source = disk_text(target)
+                if source is not None:
+                    return target, source
+            return None
+
+        return Document(text, project.defines, load, path)
+
+    def invalidate(self, path):
+        # Includes are recorded transitively, including unresolved candidates.
+        for name, doc in self.index.items():
+            info = doc.pre if isinstance(doc, Document) else doc
+            if path in info.dependencies:
+                self.dirty.add(name)
 
     def read(self, path):
         if path in self.open:
             return
+        self.invalidate(path)
+        self._read_disk(path)
+
+    def _read_disk(self, path):
         self.index.pop(path, None)
-        try:
-            if path.is_file() and path.stat().st_size <= 2_000_000:
-                doc = Document(path.read_text(encoding="utf-8-sig", errors="replace"))
-                self.index[path] = Exports(doc.globals, doc.macros)
-        except OSError:
-            pass
+        text = disk_text(path)
+        if text is not None:
+            doc = self.parse(path, text)
+            self.index[path] = Exports(doc.globals, doc.macros, doc.pre.dependencies, doc.pre.referenced)
 
     def scan(self, root):
         if not root or not root.is_absolute() or root == Path(root.anchor):
             return
+        self.projects[root] = Project(root)
         ignored = {"node_modules", "build", "obj_dir", "vendor", "__pycache__"}
         for folder, dirs, files in os.walk(root):
             dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d not in ignored)
@@ -60,7 +163,8 @@ class Workspace:
                     return
                 path = Path(folder, filename)
                 if path.suffix.lower() in {".sv", ".svh", ".v", ".vh"} and not path.is_symlink():
-                    self.read(path)
+                    if path not in self.open:
+                        self._read_disk(path)
 
     def update(self, path, changes):
         text = self.open.get(path, "")
@@ -72,15 +176,31 @@ class Workspace:
             else:
                 text = change["text"]
         self.open[path] = text
+        self.invalidate(path)
         self.index.pop(path, None)
 
     def completion(self, path, position, snippets, trigger=None):
         if path not in self.open:
             return []
+        for project in self.projects.values():
+            if project.refresh():
+                self.dirty.update(name for name in self.index if self.project(name) is project)
+        for name in self.dirty:
+            if name in self.open:
+                self.index.pop(name, None)
+            else:
+                self._read_disk(name)
+        self.dirty.clear()
         for name, text in self.open.items():
             if name not in self.index:
-                self.index[name] = Document(text)
-        return complete(self.index[path], position, self.index.values(), snippets, trigger)
+                self.index[name] = self.parse(name, text)
+        # A referenced header only contributes through its active include sites.
+        # Its standalone parse could otherwise reintroduce an inactive branch.
+        referenced = set()
+        for doc in self.index.values():
+            referenced.update((doc.pre if isinstance(doc, Document) else doc).referenced)
+        documents = [doc for name, doc in self.index.items() if name == path or name not in referenced]
+        return complete(self.index[path], position, documents, snippets, trigger)
 
 
 class Server:

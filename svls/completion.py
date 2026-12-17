@@ -3,8 +3,9 @@
 from bisect import bisect_left
 from string import ascii_letters, digits
 
-from .catalog import DIRECTIVES, KEYWORDS, SNIPPETS, SYSTEM
+from .catalog import CONDITIONAL_SNIPPETS, DIRECTIVES, KEYWORDS, SNIPPETS, SYSTEM
 from .index import Symbol, identifier
+from .preprocess import MACRO_ARGUMENT
 
 NAME_CHARS = frozenset(ascii_letters + digits + "_$")
 BUILTINS = [Symbol(w, "keyword", 14) for w in sorted(KEYWORDS)]
@@ -143,8 +144,9 @@ def instance_snippet(module):
 
 def complete(doc, position, documents, snippets=False, trigger=None):
     cursor = offset(doc.text, position)
+    source_cursor = doc.pre.source_offset(cursor)
     for start, end, closed in doc.ignored:
-        if start < cursor < end or (cursor == end and not closed):
+        if start < source_cursor < end or (source_cursor == end and not closed):
             return []
     start = cursor
     while start and doc.text[start - 1] in NAME_CHARS:
@@ -152,18 +154,31 @@ def complete(doc, position, documents, snippets=False, trigger=None):
     if start and doc.text[start - 1] == "`":
         start -= 1
     prefix = doc.text[start:cursor]
-    idx = bisect_left(doc.starts, start) - 1
+    macro_arg = MACRO_ARGUMENT.search(doc.text, doc.text.rfind("\n", 0, start) + 1, start)
+    if not macro_arg and not prefix.startswith("`") and any(a <= cursor <= b for a, b in doc.pre.inactive):
+        return []
+    idx = bisect_left(doc.starts, doc.pre.source_offset(start)) - 1
     operator = doc.tokens[idx] if idx >= 0 else ""
-    if not prefix and operator == ":" and doc.starts[idx] == cursor - 1:
+    if not prefix and operator == ":" and doc.starts[idx] == source_cursor - 1:
         return []
     templates = {}
     pattern = None
-    if prefix.startswith("$"):
+    if macro_arg:
+        choices = [Symbol(name, "macro", 21) for name in doc.pre.names_at(cursor)]
+    elif prefix.startswith("$"):
         choices = TASKS
     elif prefix.startswith("`"):
-        choices = DIRECTIVE_ITEMS + [s for d in documents for s in d.macros.values()]
+        if snippets:
+            templates = CONDITIONAL_SNIPPETS
+        names = doc.pre.names_at(cursor)
+        # Keep workspace macro discovery, but never resurrect a local undef
+        # or suggest a macro that is only defined later in this source file.
+        local = doc.pre.initial | {name for _, _, name in doc.pre.events}
+        external = {name for d in documents if d is not doc for name in d.macros}
+        choices = DIRECTIVE_ITEMS + [Symbol("`" + name, "macro", 21)
+                                     for name in names | (external - local)]
     else:
-        symbols = visible(doc, cursor, documents)
+        symbols = visible(doc, source_cursor, documents)
         if operator in {".", "::"}:
             choices = members(doc, idx, symbols)
         elif operator in {"{", ","} and (pattern := pattern_fields(doc, idx, symbols)) is not None:

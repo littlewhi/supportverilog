@@ -6,7 +6,7 @@ svls brings SystemVerilog completion to **VS Code, Neovim, and Vim**. Type `pkts
 
 The server communicates over stdio and uses the Python 3.10+ standard library. You don't need third-party Python packages or a separate Node.js installation to use it. The supported LSP feature is `textDocument/completion`.
 
-[VS Code](#vs-code) · [Neovim and Vim](#try-neovim-or-vim) · [Struct completion](#struct-completion) · [Tests](#tests)
+[VS Code](#vs-code) · [Neovim and Vim](#try-neovim-or-vim) · [Conditional compilation](#conditional-compilation) · [Struct completion](#struct-completion) · [Tests](#tests)
 
 ## Get the project
 
@@ -58,6 +58,25 @@ Start a new line inside `module top` and type `alw`. After a short pause, the me
 | `counter dut (.clk(clk), .` | The two remaining ports, `rst_n` and `count` |
 | `$dis` | `$display` |
 | `` `if `` | Compiler directives such as `` `ifdef `` and `` `ifndef `` |
+
+## Conditional compilation
+
+The server indexes only the active branches of `` `ifdef ``, `` `ifndef ``, `` `elsif ``, `` `else ``, and `` `endif ``, including nested conditions. This affects ports, instance snippets, struct fields, and other declarations. Inside an inactive branch you can still complete compiler directives.
+
+To select a build configuration in all three editors, save an optional `.svls.json` at the project root. The server checks for changes on the next completion request.
+
+```json
+{
+  "defines": ["SIM", "WIDTH=8"],
+  "includeDirs": ["include", "rtl/include"]
+}
+```
+
+Try `dut.` inside `conditional_demo` in [conditional.sv](examples/conditional.sv). Alongside `clk`, the menu shows `sim_valid` with the above configuration, `trace_valid` if `TRACE` is defined, or `hw_valid` if neither macro is defined. The first matching branch wins. Even `SIM=0` counts as defined. Remove `SIM` to disable it.
+
+- Each source file starts with the project defines. Active `` `define `` and `` `undef `` directives take effect in source order. `` `undefineall `` restores the project defines. A macro in an unrelated file does not select a branch.
+- For `` `include "flags.svh" ``, the server searches the including file's directory, the configured directories in order, then the project root. Paths must stay inside the project. The server follows nested includes and guards against cycles. Each source has a budget of 128 included files, 32 levels including the source, and 4 million included characters.
+- Type `` `if `` for conditional and header guard snippets. After `` `ifdef ``, `` `ifndef ``, `` `elsif ``, or `` `undef ``, request completion to see the macros defined at the cursor.
 
 ## Struct completion
 
@@ -112,11 +131,11 @@ For another LSP client, launch `python /path/to/svls.py` over stdio. Clients tha
 
 ## Indexing and limitations
 
-- VS Code uses the open workspace folders or the file's directory for a standalone file. Neovim and Vim look upward for the nearest `.git` or `.svls-root`, falling back to the file's directory. For a project spread across several directories, create an empty `.svls-root` at their common root.
+- VS Code uses the open workspace folders or the file's directory for a standalone file. Neovim and Vim look upward for the nearest `.svls.json`, `.git`, or `.svls-root`, falling back to the file's directory. For a project spread across several directories, create a config or an empty `.svls-root` at their common root before opening the editor.
 - The initial scan indexes up to 1,500 HDL files of up to 2 MB each. It skips hidden directories, `build`, `obj_dir`, `vendor`, `node_modules`, and `__pycache__`. The first request may take longer in a large project.
 - Unsaved buffers take precedence over files on disk. VS Code watches HDL files in the workspace. In Neovim or Vim, open or reload dependencies changed by external tools to refresh the index.
 - The lightweight parser recognizes common modules, ports, parameters, signals, functions, tasks, package imports, classes, interfaces, enums, structs, and macro definitions. Prefix matching is case-sensitive. The server suppresses suggestions inside comments and strings.
-- The parser does not fully handle preprocessing, macro expansion, compilation order, inheritance, or complex type inference. Conditional compilation, duplicate names, and nested scopes can lead to missing or extra suggestions. Diagnostics, go-to-definition, and refactoring are outside the current feature set.
+- Conditions test a single macro name. Macro body expansion, compound conditions, computed include paths, and compiler file lists are unsupported. Duplicate names, inheritance, and complex scopes or types may produce missing or extra suggestions. The server does not provide diagnostics, go-to-definition, or refactoring.
 
 ## Build the VS Code extension
 

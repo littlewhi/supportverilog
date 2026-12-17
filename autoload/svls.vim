@@ -15,7 +15,8 @@ endfunction
 function! s:root(dir) abort
   let dir = a:dir
   while 1
-    if isdirectory(dir . '/.git') || filereadable(dir . '/.git') || filereadable(dir . '/.svls-root')
+    if isdirectory(dir . '/.git') || filereadable(dir . '/.git')
+          \ || filereadable(dir . '/.svls-root') || filereadable(dir . '/.svls.json')
       return dir
     endif
     let parent = fnamemodify(dir, ':h')

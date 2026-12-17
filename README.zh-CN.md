@@ -6,7 +6,7 @@ svls 为 **VS Code、Neovim 和 Vim** 提供 SystemVerilog 补全。输入 `pkts
 
 服务通过标准输入输出通信，使用 Python 3.10+ 标准库。运行时无需安装 Python 第三方包或单独安装 Node.js。目前支持的 LSP 功能是 `textDocument/completion`。
 
-[VS Code](#vs-code) · [Neovim 和 Vim](#neovim-和-vim-快速试用) · [结构体补全](#结构体补全) · [验证](#验证)
+[VS Code](#vs-code) · [Neovim 和 Vim](#neovim-和-vim-快速试用) · [条件编译](#条件编译) · [结构体补全](#结构体补全) · [验证](#验证)
 
 ## 获取项目
 
@@ -56,6 +56,25 @@ vim -Nu NONE --cmd "set runtimepath^=." --cmd "runtime plugin/svls.vim" examples
 | `counter dut (.clk(clk), .` | 尚未连接的端口 `rst_n` 和 `count` |
 | `$dis` | `$display` |
 | `` `if `` | 预处理指令，如 `` `ifdef ``、`` `ifndef `` |
+
+## 条件编译
+
+服务支持 `` `ifdef ``、`` `ifndef ``、`` `elsif ``、`` `else ``、`` `endif `` 及其嵌套写法。端口、例化模板、结构体字段等只显示生效分支中的声明。在未启用的分支中仍能补全编译指令。
+
+三个编辑器共用工程根目录下的可选配置文件 `.svls.json`。保存后，下次请求补全时会自动读取变更。
+
+```json
+{
+  "defines": ["SIM", "WIDTH=8"],
+  "includeDirs": ["include", "rtl/include"]
+}
+```
+
+打开 [conditional.sv](examples/conditional.sv)，在 `conditional_demo` 中输入 `dut.`。除了 `clk`，使用上面的配置会看到 `sim_valid`。如果定义了 `TRACE`，则优先显示 `trace_valid`。两个宏都未定义时显示 `hw_valid`。条件只判断宏是否存在，`SIM=0` 也算已定义。要关闭它，请从列表中移除 `SIM`。
+
+- 每个源文件从工程预定义宏开始，按源码顺序处理生效分支中的 `` `define `` 和 `` `undef ``。`` `undefineall `` 恢复工程预定义宏。其他文件中未引入的宏不会改变当前分支。
+- 处理 `` `include "flags.svh" `` 时，依次查找引用文件所在目录、配置中的头文件目录和工程根目录。路径必须位于工程内。支持嵌套引用并阻止循环引用。每个源文件最多引入 128 个文件、累计 400 万个字符，含源文件在内最多嵌套 32 层。
+- 输入 `` `if `` 可选择条件分支和头文件保护模板。在 `` `ifdef ``、`` `ifndef ``、`` `elsif `` 或 `` `undef `` 后触发补全，可以查看光标处已定义的宏名。
 
 ## 结构体补全
 
@@ -110,11 +129,11 @@ Vim 客户端自带本项目模板所需的编号占位符支持，无需安装�
 
 ## 索引和限制
 
-- VS Code 使用打开的工作区文件夹，单独打开文件时扫描所在目录。Neovim 和 Vim 向上寻找最近的 `.git` 或空文件 `.svls-root`，找不到则使用当前文件所在目录。多目录工程可在共同根目录创建 `.svls-root`。
+- VS Code 使用打开的工作区文件夹，单独打开文件时扫描所在目录。Neovim 和 Vim 向上寻找最近的 `.svls.json`、`.git` 或 `.svls-root`，找不到则使用当前文件所在目录。多目录工程可在启动编辑器前，在共同根目录创建配置文件或空文件 `.svls-root`。
 - 初始化时递归扫描最多 1500 个 HDL 文件，每个最多 2 MB。跳过隐藏目录、`build`、`obj_dir`、`vendor`、`node_modules` 和 `__pycache__`。大型工程首次请求可能等待扫描完成。
 - 打开的缓冲区优先使用未保存内容。VS Code 会监听工作区内 HDL 文件变化。Neovim 和 Vim 用户可打开或重新加载外部改动的依赖以刷新索引。
 - 轻量解析器识别常见的模块、端口、参数、信号、函数、任务、包导入、类、接口、枚举、结构体和宏定义。按大小写匹配前缀，在注释和字符串内抑制补全。
-- 未实现完整预处理、宏展开、编译顺序、继承和复杂类型推导。条件编译、同名定义、复杂作用域可能造成漏报或多报。当前不提供语法诊断、跳转或重构。
+- 条件判断支持单个宏名，暂不展开宏体、不计算复合条件、不解析动态头文件路径或编译文件列表。同名定义、继承、复杂作用域和类型推导可能造成漏报或多报。当前不提供语法诊断、跳转或重构。
 
 ## 从源码构建 VS Code 扩展
 

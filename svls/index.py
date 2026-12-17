@@ -4,12 +4,11 @@ from dataclasses import dataclass, field
 import re
 
 from .catalog import KEYWORDS
+from .preprocess import IDENT, Preprocessor
 
-IDENT = r"[a-zA-Z_][a-zA-Z_0-9$]*"
 WORD = re.compile(IDENT)
 TOKEN = re.compile(
-    r'//[^\n]*|/\*.*?(?:\*/|\Z)|"(?:\\.|[^"\\])*(?:"|\Z)|'
-    r'`define[ \t]+[^\n]*(?:(?<=\\)\n[^\n]*)*|`\w+|'
+    r'//[^\n]*|/\*.*?(?:\*/|\Z)|"(?:\\.|[^"\\\n])*(?:"|(?=\n)|\Z)|`\w+|'
     + IDENT + r"|\d[\w']*|::|[^\s]", re.S
 )
 DESIGNS = {"module": 9, "interface": 8, "class": 7, "package": 9, "program": 9}
@@ -49,26 +48,23 @@ def identifier(word):
 
 
 class Document:
-    def __init__(self, text):
+    def __init__(self, text, defines=(), loader=None, path=None):
         self.text = text
-        self.macros = {}
+        self.pre = Preprocessor(defines, loader)
+        self.source = self.pre.run(text, path)
+        self.macros = {name: Symbol("`" + name, "macro", 21) for name in self.pre.defined}
         self.ignored = []
         self.tokens = []
         self.starts = []
         self.pairs = {}
         stack = []
-        for match in TOKEN.finditer(text):
+        for match in TOKEN.finditer(self.source):
             word = match[0]
             if word.startswith(("//", "/*", '"')):
                 closed = (word.startswith("/*") and word.endswith("*/")) or (
                     word.startswith('"') and len(word) > 1 and word.endswith('"')
                 )
                 self.ignored.append((match.start(), match.end(), closed))
-                continue
-            if word.startswith(("`define ", "`define\t")):
-                name = re.match(r"`define\s+(" + IDENT + ")", word)
-                if name:
-                    self.macros[name[1]] = Symbol("`" + name[1], "macro", 21)
                 continue
             i = len(self.tokens)
             if word in OPEN:
@@ -79,7 +75,7 @@ class Document:
                 self.pairs[i] = left
             self.tokens.append(word)
             self.starts.append(match.start())
-        self.scopes = [Scope(0, len(text), Symbol("", "file"))]
+        self.scopes = [Scope(0, len(self.source), Symbol("", "file"))]
         self._parse()
 
     @property
@@ -159,7 +155,7 @@ class Document:
                 if not field_type:
                     name_idx = self._until(start, {name, ";"})
                     if name_idx < end:
-                        field_type = " ".join(self.text[self.starts[start]:self.starts[name_idx]].split())
+                        field_type = " ".join(self.source[self.starts[start]:self.starts[name_idx]].split())
                 detail = field_type or detail
             sym = Symbol(name, detail, kind, dtype, role, package=package)
             if inline:
@@ -231,7 +227,7 @@ class Document:
                 owner.members[sym.name] = sym
                 prototype = i and t[i - 1] in {"extern", "pure"}
                 if not prototype:
-                    scope = Scope(self.starts[i], len(self.text), sym)
+                    scope = Scope(self.starts[i], len(self.source), sym)
                     stack.append(scope)
                     self.scopes.append(scope)
                 j += 1

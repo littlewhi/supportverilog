@@ -6,7 +6,7 @@ assert(id, "svls did not start")
 local client = assert(vim.lsp.get_client_by_id(id))
 assert(vim.wait(5000, function() return client.initialized end), "initialize timeout")
 assert(vim.bo.omnifunc == "v:lua.vim.lsp.omnifunc")
-local function check(prefix, expected)
+local function check(prefix, expected, excluded)
   vim.api.nvim_buf_set_lines(0, 13, 14, false, {prefix})
   local params = {
     textDocument = {uri = vim.uri_from_bufnr(0)},
@@ -15,14 +15,17 @@ local function check(prefix, expected)
   local buf = vim.api.nvim_get_current_buf()
   local reply = assert(client:request_sync("textDocument/completion", params, 5000, buf))
   assert(not reply.err, vim.inspect(reply.err))
-  for _, item in ipairs(reply.result) do
-    if item.label == expected then return item end
-  end
-  error("missing completion " .. expected .. " for " .. prefix)
+  local result = {}
+  for _, item in ipairs(reply.result) do result[item.label] = item end
+  if excluded then assert(not result[excluded], "inactive declaration " .. excluded) end
+  return assert(result[expected], "missing completion " .. expected .. " for " .. prefix)
 end
 check("  alw", "always_ff")
 assert(check("  alw", "always_ff …").insertTextFormat == 2)
 check("  $dis", "$display")
+assert(check("  `if", "`ifdef else …").insertTextFormat == 2)
+check("  `ifdef FEATURE logic opt_sim; `else logic opt_hw; `endif opt_", "opt_hw", "opt_sim")
+check("  conditional_bus dev(); dev.", "hw_valid", "trace_valid")
 check("  counter_pkg::I", "IDLE")
 check("  /* 中文😀 */ u_counter.co", "count")
 check("  counter dut (.rs", "rst_n")
