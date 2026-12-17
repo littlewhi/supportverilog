@@ -1,8 +1,8 @@
 {
   "name": "svls-systemverilog",
-  "displayName": "SVLS – SystemVerilog Completion",
-  "description": "SystemVerilog syntax templates, scope-aware completions, ports, parameters and macros via a bundled Python language server.",
-  "version": "0.4.0",
+  "displayName": "SVLS – SystemVerilog Completion and Highlighting",
+  "description": "SystemVerilog semantic highlighting, conditional compilation, syntax templates and scope-aware completion.",
+  "version": "0.5.0",
   "publisher": "local-svls",
   "repository": { "type": "git", "url": "https://github.com/littlewhi/supportverilog.git" },
   "engines": { "vscode": "^1.82.0" },
@@ -13,6 +13,13 @@
     "virtualWorkspaces": { "supported": false }
   },
   "contributes": {
+    "configurationDefaults": {
+      "[systemverilog]": { "editor.semanticHighlighting.enabled": true },
+      "[verilog]": { "editor.semanticHighlighting.enabled": true }
+    },
+    "semanticTokenModifiers": [
+      { "id": "inactive", "description": "Code skipped by SystemVerilog conditional compilation" }
+    ],
     "commands": [
       {
         "command": "svls.toggleConditionalProject",

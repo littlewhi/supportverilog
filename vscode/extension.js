@@ -12,11 +12,38 @@ async function activate(context) {
     options: { cwd: context.extensionPath, windowsHide: true },
   };
   const watcher = vscode.workspace.createFileSystemWatcher('**/*.{sv,svh,v,vh}');
-  context.subscriptions.push(watcher);
+  const configWatcher = vscode.workspace.createFileSystemWatcher('**/.svls.json');
+  const inactive = vscode.window.createTextEditorDecorationType({
+    color: new vscode.ThemeColor('disabledForeground'),
+  });
+  context.subscriptions.push(watcher, configWatcher, inactive);
   client = new LanguageClient('svls', 'SystemVerilog (SVLS)', server, {
     documentSelector: ['systemverilog', 'verilog'].flatMap(language =>
       ['file', 'untitled'].map(scheme => ({ scheme, language }))),
-    synchronize: { fileEvents: watcher },
+    synchronize: { fileEvents: [watcher, configWatcher] },
+    middleware: {
+      async provideDocumentSemanticTokens(document, token, next) {
+        const version = document.version;
+        const tokens = await next(document, token);
+        if (!tokens || token.isCancellationRequested || version !== document.version) return tokens;
+        const legend = client.initializeResult.capabilities.semanticTokensProvider.legend;
+        const mask = 1 << legend.tokenModifiers.indexOf('inactive');
+        const ranges = [];
+        const data = tokens.data;
+        let line = 0, column = 0;
+        for (let i = 0; i < data.length; i += 5) {
+          line += data[i];
+          column = (data[i] ? 0 : column) + data[i + 1];
+          if (data[i + 4] & mask) {
+            ranges.push(new vscode.Range(line, column, line, column + data[i + 2]));
+          }
+        }
+        for (const editor of vscode.window.visibleTextEditors) {
+          if (editor.document === document) editor.setDecorations(inactive, ranges);
+        }
+        return tokens;
+      },
+    },
   });
   try {
     await client.start();

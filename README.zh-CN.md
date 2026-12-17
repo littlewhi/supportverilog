@@ -1,12 +1,12 @@
-# svls · SystemVerilog 补全
+# svls · SystemVerilog 补全与高亮
 
 [English](README.md) · **简体中文**
 
 svls 为 **VS Code、Neovim 和 Vim** 提供 SystemVerilog 补全。输入 `pkts[0].hdr.` 可以查看嵌套结构体字段，输入模块名可以生成带具名端口连接的例化代码。
 
-服务通过标准输入输出通信，使用 Python 3.10+ 标准库。运行时无需安装 Python 第三方包或单独安装 Node.js。目前支持的 LSP 功能是 `textDocument/completion`。
+服务通过标准输入输出通信，使用 Python 3.10+ 标准库。运行时无需安装 Python 第三方包或单独安装 Node.js。支持 `textDocument/completion` 和 `textDocument/semanticTokens/full`。
 
-[VS Code](#vs-code) · [Neovim 和 Vim](#neovim-和-vim-快速试用) · [条件编译](#条件编译) · [结构体补全](#结构体补全) · [验证](#验证)
+[VS Code](#vs-code) · [Neovim 和 Vim](#neovim-和-vim-快速试用) · [语义高亮](#语义高亮) · [条件编译](#条件编译) · [结构体补全](#结构体补全) · [验证](#验证)
 
 ## 获取项目
 
@@ -57,13 +57,28 @@ vim -Nu NONE --cmd "set runtimepath^=." --cmd "runtime plugin/svls.vim" examples
 | `$dis` | `$display` |
 | `` `if `` | 预处理指令，如 `` `ifdef ``、`` `ifndef `` |
 
+## 语义高亮
+
+SVLS 使用补全索引区分模块名、实例、端口、参数、包内类型、结构体字段、枚举值、函数、任务和宏。具体颜色跟随编辑器主题。VS Code 默认对两种语言开启语义高亮，Neovim 使用内置 LSP 客户端。Vim 使用文本属性（`+textprop`），缺少该功能的版本仍可使用补全。
+
+打开 [conditional_modes.sv](examples/conditional_modes.sv)，可以观察[头文件](examples/conditional_modes.svh)、嵌套条件和结构体字段之间的关系。未生效的分支会暗显（`comment.inactive`）。关闭当前文件的过滤后，全部分支恢复正常高亮。修改下文工程配置中的 `defines`，可对照下表验证。
+
+| 已定义的宏 | 生效的输出端口 | 输入 `sample.` 后的字段 |
+| --- | --- | --- |
+| 无 | `generic_valid` | `valid`、`channel` |
+| `FPGA` | `fast_valid` | `valid`、`channel` |
+| `FPGA`、`SMALL` | `small_valid` | `valid`、`channel` |
+| `SIM`、`TRACE`、`FPGA` | `wave_valid` | `valid`、`trace_id` |
+
+单独打开头文件时，从工程预定义宏开始判断。通过其他文件引入头文件时，还会考虑该文件在引入前定义的宏，因此两处生效的分支可能不同。
+
 ## 条件编译
 
 服务支持 `` `ifdef ``、`` `ifndef ``、`` `elsif ``、`` `else ``、`` `endif `` 及其嵌套写法。默认只显示生效分支中的端口、例化模板、结构体字段等声明。在未启用的分支中仍能补全编译指令。
 
 ### 临时切换条件编译过滤
 
-**开启**时只补全生效的分支。**关闭**时可以补全所有分支里的声明，也可以在原本未生效的代码中触发补全。开关只影响编辑器提示，不修改 HDL 文件或编译器设置。
+**开启**时只补全生效的分支。**关闭**时可以补全所有分支里的声明，也可以在原本未生效的代码中触发补全。开关只影响高亮和补全，不修改 HDL 文件或编译器设置。
 
 | 范围 | VS Code 命令面板 | Vim 和 Neovim |
 | --- | --- | --- |
@@ -90,7 +105,7 @@ vim -Nu NONE --cmd "set runtimepath^=." --cmd "runtime plugin/svls.vim" examples
 
 ### 配置宏和头文件目录
 
-以下可选项可以合并到同一个 `.svls.json`。三个编辑器共用该配置，保存后下次请求补全时自动读取变更。
+以下可选项可以合并到同一个 `.svls.json`。三个编辑器共用该配置，保存后下次请求高亮或补全时自动读取变更。
 
 ```json
 {
@@ -174,6 +189,8 @@ pnpm run package
 ```
 
 ## 验证
+
+Python 测试遍历 6 个宏的 64 种组合，核对端口高亮和补全结果。另有用例覆盖 128 层条件嵌套、循环包含、未保存的头文件、编辑中的残缺代码和 UTF-16 位置。预期分支由测试用例给出，无需外部仿真器。
 
 VS Code 集成测试需要先构建客户端。在仓库根目录使用 PowerShell 运行以下命令，扩展测试窗口将在结束后自动关闭。
 

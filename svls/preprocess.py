@@ -31,6 +31,7 @@ class Preprocessor:
         self.filter_for = filter_for
         self.events = []
         self.inactive = []
+        self.directives = []
         self.insertions = []
         self.dependencies = set()
         self.referenced = set()
@@ -93,6 +94,17 @@ class Preprocessor:
             pos = start if origin is None else origin
             op = match["test"] or match["simple"] or match["define"]
             name = match["name"] or match["macro"]
+            if origin is None:
+                # Branch boundaries stay visible even as the selected arm changes.
+                visible = stack[-1].parent if stack and op in {"elsif", "else", "endif"} else active
+                if not visible:
+                    self.directives.append((match.start(), start, "inactive"))
+                else:
+                    self.directives.append((match.start(), match.start() + 1 + len(op or "include"), "macro"))
+                    if name:
+                        self.directives.append((*match.span("name" if match["name"] else "macro"), "macro"))
+                    elif match["include"]:
+                        self.directives.append((match.start("include") - 1, start, "string"))
             if not filtering and op in {"ifdef", "ifndef", "elsif", "else", "endif"}:
                 # Alternative final ports and enum values often have no comma
                 # between them. Use one byte of the masked directive as a separator.

@@ -9,6 +9,7 @@ from .preprocess import IDENT, Preprocessor
 WORD = re.compile(IDENT)
 TOKEN = re.compile(
     r'//[^\n]*|/\*.*?(?:\*/|\Z)|"(?:\\.|[^"\\\n])*(?:"|(?=\n)|\Z)|`\w+|'
+    r"\$[\w$]+|(?:\d[\d_]*)?'[sS]?[bBoOdDhH][\w?]+|'[01xXzZ]|"
     + IDENT + r"|\d[\w']*|::|[^\s]", re.S
 )
 DESIGNS = {"module": 9, "interface": 8, "class": 7, "package": 9, "program": 9}
@@ -56,6 +57,7 @@ class Document:
         self.ignored = []
         self.tokens = []
         self.starts = []
+        self.fields = set()
         self.pairs = {}
         stack = []
         for match in TOKEN.finditer(self.source):
@@ -90,11 +92,12 @@ class Document:
         """Split a port list or declaration at top-level commas."""
         segment = []
         aggregate = None
+        last = None
         i = start
         while i < end and self.tokens[i] not in (";", ")"):
             word = self.tokens[i]
             if word == ",":
-                yield segment, aggregate
+                yield segment, aggregate, last
                 segment = []
                 aggregate = None
             elif word == "{" and ("struct" in segment or "union" in segment):
@@ -105,8 +108,9 @@ class Document:
                 continue
             elif word not in OPEN:
                 segment.append(word)
+                last = i
             i = self._next(i)
-        yield segment, aggregate
+        yield segment, aggregate, last
 
     def _aggregate(self, sym, left):
         """Index the immediate fields, descending only into inline aggregates."""
@@ -124,7 +128,7 @@ class Document:
         inline = None
         field_type = ""
         package = owner.name if owner.detail == "package" else owner.package
-        for words, aggregate in self._fields(start, end):
+        for words, aggregate, last in self._fields(start, end):
             if not words or "." in words:
                 continue
             head = words[0]
@@ -149,6 +153,8 @@ class Document:
             # A non-ANSI port may be redeclared as a net in the module body.
             existing = owner.members.get(name)
             role = category or (existing.category if existing else "")
+            if role == "field":
+                self.fields.add(last)
             kind = 21 if role in PARAMS else 5 if role in {"port", "field"} else 6
             detail = " ".join(filter(None, (role, inline.detail if inline else dtype))) or "variable"
             if role == "field" and not inline:
@@ -189,7 +195,7 @@ class Document:
             return end
         right = self.pairs[left]
         if form == "enum":
-            for values, _ in self._fields(left + 1, right):
+            for values, _, _ in self._fields(left + 1, right):
                 if values and identifier(values[0]):
                     item = Symbol(values[0], name, 20)
                     sym.members[item.name] = owner.members[item.name] = item

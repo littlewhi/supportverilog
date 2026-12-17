@@ -13,6 +13,7 @@ from urllib.request import url2pathname
 from .completion import complete, offset
 from .index import Document
 from .preprocess import IDENT
+from .semantic import LEGEND, semantic_tokens
 
 
 def local_path(uri):
@@ -198,16 +199,20 @@ class Workspace:
 
     def invalidate(self, path):
         # Includes are recorded transitively, including unresolved candidates.
+        affected = False
         for name, doc in self.index.items():
             info = doc.pre if isinstance(doc, Document) else doc
             if path in info.dependencies:
                 self.dirty.add(name)
+                affected = True
+        return affected
 
     def read(self, path):
         if path in self.open:
             return
-        self.invalidate(path)
+        affected = self.invalidate(path)
         self._read_disk(path)
+        return affected
 
     def _read_disk(self, path):
         self.index.pop(path, None)
@@ -241,12 +246,10 @@ class Workspace:
             else:
                 text = change["text"]
         self.open[path] = text
-        self.invalidate(path)
         self.index.pop(path, None)
+        return self.invalidate(path)
 
-    def completion(self, path, position, snippets, trigger=None):
-        if path not in self.open:
-            return []
+    def documents(self, path):
         self.refresh_projects()
         for name in self.dirty:
             if name in self.open:
@@ -262,8 +265,19 @@ class Workspace:
         referenced = set()
         for doc in self.index.values():
             referenced.update((doc.pre if isinstance(doc, Document) else doc).referenced)
-        documents = [doc for name, doc in self.index.items() if name == path or name not in referenced]
+        return [doc for name, doc in self.index.items() if name == path or name not in referenced]
+
+    def completion(self, path, position, snippets, trigger=None):
+        if path not in self.open:
+            return []
+        documents = self.documents(path)
         return complete(self.index[path], position, documents, snippets, trigger)
+
+    def tokens(self, path):
+        if path not in self.open:
+            return {"data": []}
+        documents = self.documents(path)
+        return semantic_tokens(self.index[path], documents)
 
 
 class Server:
@@ -273,9 +287,19 @@ class Server:
         self.single_file_dirs = set()
         self.snippets = False
         self.shutdown = False
+        self.can_refresh = False
+        self.refresh_id = 0
+
+    def refresh_tokens(self):
+        if self.can_refresh:
+            self.refresh_id += 1
+            send(sys.stdout.buffer, {"jsonrpc": "2.0", "id": "svls-refresh-" + str(self.refresh_id),
+                                     "method": "workspace/semanticTokens/refresh"})
 
     def handle(self, method, params):
         if method == "initialize":
+            workspace = params.get("capabilities", {}).get("workspace", {})
+            self.can_refresh = workspace.get("semanticTokens", {}).get("refreshSupport", False)
             caps = params.get("capabilities", {}).get("textDocument", {})
             self.snippets = caps.get("completion", {}).get("completionItem", {}).get("snippetSupport", False)
             uris = [f["uri"] for f in params.get("workspaceFolders") or []]
@@ -287,6 +311,7 @@ class Server:
                 "capabilities": {
                     "positionEncoding": "utf-16",
                     "textDocumentSync": {"openClose": True, "change": 1},
+                    "semanticTokensProvider": {"legend": LEGEND, "full": True},
                     "completionProvider": {"triggerCharacters": [".", ":", "$", "`", "{", ","]},
                 },
             }
@@ -298,31 +323,41 @@ class Server:
             self.shutdown = True
             return
         if method == "svls/conditionalCompilation":
-            return self.workspace.conditional(key(params["uri"]), params["scope"], params["action"])
+            result = self.workspace.conditional(key(params["uri"]), params["scope"], params["action"])
+            if params["action"] != "status":
+                self.refresh_tokens()
+            return result
         if method == "workspace/didChangeWatchedFiles":
             for change in params["changes"]:
                 path = local_path(change["uri"])
-                if path:
+                if path and path.name != ".svls.json":
                     self.workspace.read(path)
+            self.refresh_tokens()
             return
         if method.startswith("textDocument/"):
             doc = params["textDocument"]
             path = key(doc["uri"])
             if method == "textDocument/didOpen":
-                self.workspace.update(path, [doc])
+                affected = self.workspace.update(path, [doc])
                 if not self.roots and isinstance(path, Path) and path.parent not in self.single_file_dirs:
                     self.single_file_dirs.add(path.parent)
                     self.workspace.scan(path.parent)
+                if affected:
+                    self.refresh_tokens()
                 return
             if method == "textDocument/didChange":
-                self.workspace.update(path, params["contentChanges"])
+                if self.workspace.update(path, params["contentChanges"]):
+                    self.refresh_tokens()
                 return
             if method == "textDocument/didClose":
                 self.workspace.open.pop(path, None)
                 self.workspace.index.pop(path, None)
-                if isinstance(path, Path):
-                    self.workspace.read(path)
+                self.workspace.dirty.discard(path)
+                if isinstance(path, Path) and self.workspace.read(path):
+                    self.refresh_tokens()
                 return
+            if method == "textDocument/semanticTokens/full":
+                return self.workspace.tokens(path)
             if method == "textDocument/completion":
                 trigger = params.get("context", {}).get("triggerCharacter")
                 return self.workspace.completion(path, params["position"], self.snippets, trigger)

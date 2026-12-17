@@ -5,6 +5,26 @@ filetype plugin on
 runtime plugin/svls.vim
 edit examples/top.sv
 call assert_equal('svls#complete', &omnifunc)
+function! AwaitProperty(kind, col)
+  for attempt in range(100)
+    for prop in prop_list(14)
+      if prop.type ==# 'svls_' . a:kind && prop.col == a:col
+        return
+      endif
+    endfor
+    sleep 20m
+  endfor
+  call assert_report('Missing ' . a:kind . ' at ' . a:col . ': ' . string(prop_list(14)))
+endfunction
+let s:lead = '/* 中😀 */ `ifdef MISSING'
+call setline(14, s:lead . ' logic opt_sim; `else logic opt_hw; `endif')
+SVLSConditionalFile on
+call AwaitProperty('inactive', strlen(s:lead) + 1)
+SVLSConditionalFile off
+call AwaitProperty('type', strlen(s:lead) + 2)
+call assert_false(index(map(prop_list(14), {_, p -> p.type}), 'svls_inactive') >= 0)
+SVLSConditionalFile reset
+call AwaitProperty('inactive', strlen(s:lead) + 1)
 function! Check(prefix, expected, ...)
   call setline(14, a:prefix . ' ')
   call cursor(14, strlen(a:prefix) + 1)

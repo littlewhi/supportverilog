@@ -1,5 +1,6 @@
 " Vim 9.1+ adapter using its built-in LSP channel.
 let s:jobs = {}
+let s:legends = {}
 
 function! s:uri(path) abort
   let path = substitute(a:path, '\\', '/', 'g')
@@ -45,6 +46,7 @@ function! s:open() abort
     endif
     call s:notify(job, 'initialized', {})
     let s:jobs[root] = job
+    let s:legends[root] = reply.result.capabilities.semanticTokensProvider.legend
   endif
   let b:svls_job = s:jobs[root]
   let b:svls_uri = s:uri(expand('%:p'))
@@ -85,7 +87,100 @@ endfunction
 function! svls#conditional(params) abort
   call s:sync()
   let req = #{method: 'svls/conditionalCompilation', params: extend(a:params, #{uri: b:svls_uri})}
-  return get(ch_evalexpr(b:svls_job, req, #{timeout: 3000}), 'result', {})
+  let result = get(ch_evalexpr(b:svls_job, req, #{timeout: 3000}), 'result', {})
+  if a:params.action !=# 'status'
+    call s:refresh()
+  endif
+  return result
+endfunction
+
+let s:groups = #{namespace: 'Type', type: 'Type', class: 'Type', enum: 'Type',
+      \ interface: 'Type', struct: 'Structure', parameter: 'Identifier',
+      \ variable: 'Identifier', property: 'Special', enumMember: 'Constant',
+      \ function: 'Function', macro: 'PreProc', keyword: 'Keyword', comment: 'Comment',
+      \ string: 'String', number: 'Number', inactive: 'NonText', readonly: 'Constant'}
+
+" Vim started with -Nu NONE has no syntax groups. Keep fallback colors local
+" to the plugin and leave existing syntax and colorscheme settings alone.
+function! s:colors() abort
+  let fallback = #{Type: 'Green', Structure: 'Green', Identifier: 'Cyan',
+        \ Special: 'Magenta', Function: 'Yellow', PreProc: 'Magenta', Keyword: 'Blue',
+        \ Comment: 'DarkGray', String: 'Red', Number: 'Red', Constant: 'Red', NonText: 'DarkGray'}
+  for [kind, group] in items(s:groups)
+    if hlexists(group)
+      execute 'highlight default link svls_' . kind . ' ' . group
+    else
+      execute 'highlight default svls_' . kind . ' ctermfg=' . fallback[group] . ' guifg=' . fallback[group]
+    endif
+  endfor
+endfunction
+call s:colors()
+augroup svls_colors
+  autocmd!
+  autocmd ColorScheme * call s:colors()
+augroup END
+
+function! s:paint(buf, tick, legend, channel, reply) abort
+  if !bufloaded(a:buf) || getbufvar(a:buf, 'changedtick') != a:tick || !has_key(a:reply, 'result')
+    return
+  endif
+  let data = a:reply.result.data
+  let groups = {}
+  let lnum = 1
+  let col = 0
+  let lines = getbufline(a:buf, 1, '$')
+  let inactive = 1 << index(a:legend.tokenModifiers, 'inactive')
+  let readonly = 1 << index(a:legend.tokenModifiers, 'readonly')
+  for i in range(0, len(data) - 1, 5)
+    let lnum += data[i]
+    let col = (data[i] ? 0 : col) + data[i+1]
+    let kind = and(data[i+4], inactive) ? 'inactive' : and(data[i+4], readonly)
+          \ ? 'readonly' : a:legend.tokenTypes[data[i+3]]
+    let type = 'svls_' . kind
+    if !has_key(groups, type)
+      let groups[type] = []
+      if empty(prop_type_get(type))
+        call prop_type_add(type, #{highlight: type, combine: 0})
+      endif
+    endif
+    let line = lines[lnum - 1]
+    let start = byteidxcomp(line, col, 1) + 1
+    let end = byteidxcomp(line, col + data[i+2], 1) + 1
+    call add(groups[type], [lnum, start, lnum, end])
+  endfor
+  let previous = getbufvar(a:buf, 'svls_props', [])
+  if !empty(previous)
+    call prop_remove(#{bufnr: a:buf, types: previous, all: 1})
+  endif
+  for [type, positions] in items(groups)
+    call prop_add_list(#{bufnr: a:buf, type: type}, positions)
+  endfor
+  call setbufvar(a:buf, 'svls_props', keys(groups))
+endfunction
+
+function! s:refresh() abort
+  if !has('textprop')
+    return
+  endif
+  call s:sync()
+  for info in getbufinfo(#{bufloaded: 1})
+    let vars = info.variables
+    if empty(info.windows) || !get(vars, 'svls_attached', 0)
+          \ || vars.svls_job isnot b:svls_job || vars.svls_tick != info.changedtick
+      continue
+    endif
+    let req = #{method: 'textDocument/semanticTokens/full', params: #{textDocument: #{uri: vars.svls_uri}}}
+    let Callback = function('s:paint', [info.bufnr, info.changedtick, s:legends[b:svls_root]])
+    call ch_sendexpr(b:svls_job, req, #{callback: Callback})
+  endfor
+endfunction
+
+function! s:schedule() abort
+  if exists('b:svls_paint_timer')
+    call timer_stop(b:svls_paint_timer)
+  endif
+  let buf = bufnr()
+  let b:svls_paint_timer = timer_start(140, {-> bufnr() == buf ? s:refresh() : 0})
 endfunction
 
 function! s:word(item) abort
@@ -144,7 +239,9 @@ function! svls#attach(cmd) abort
   augroup svls_buffers
     autocmd! * <buffer>
     autocmd BufLeave,BufWritePost <buffer> call s:sync()
+    autocmd BufEnter,TextChanged,TextChangedI,BufWritePost <buffer> call s:schedule()
     autocmd CompleteDone <buffer> call svls#snippet#accept(v:completed_item)
     autocmd BufUnload <buffer> call s:close(str2nr(expand('<abuf>')))
   augroup END
+  call s:schedule()
 endfunction

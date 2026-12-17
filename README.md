@@ -1,12 +1,12 @@
-# svls · SystemVerilog completion
+# svls · SystemVerilog completion and highlighting
 
 **English** · [简体中文](README.zh-CN.md)
 
 svls brings SystemVerilog completion to **VS Code, Neovim, and Vim**. Type `pkts[0].hdr.` to see the fields of a nested struct, or type a module name to generate an instance with named port connections.
 
-The server communicates over stdio and uses the Python 3.10+ standard library. You don't need third-party Python packages or a separate Node.js installation to use it. The supported LSP feature is `textDocument/completion`.
+The server communicates over stdio and uses the Python 3.10+ standard library. You don't need third-party Python packages or a separate Node.js installation to use it. It provides `textDocument/completion` and `textDocument/semanticTokens/full`.
 
-[VS Code](#vs-code) · [Neovim and Vim](#try-neovim-or-vim) · [Conditional compilation](#conditional-compilation) · [Struct completion](#struct-completion) · [Tests](#tests)
+[VS Code](#vs-code) · [Neovim and Vim](#try-neovim-or-vim) · [Highlighting](#semantic-highlighting) · [Conditional compilation](#conditional-compilation) · [Struct completion](#struct-completion) · [Tests](#tests)
 
 ## Get the project
 
@@ -59,13 +59,28 @@ Start a new line inside `module top` and type `alw`. After a short pause, the me
 | `$dis` | `$display` |
 | `` `if `` | Compiler directives such as `` `ifdef `` and `` `ifndef `` |
 
+## Semantic highlighting
+
+SVLS uses the completion index to distinguish module names, instances, ports, parameters, package types, struct fields, enum values, functions, tasks and macros. Colors follow the editor theme. VS Code enables semantic highlighting by default for both languages. Neovim uses its built-in LSP client. Vim uses text properties (`+textprop`) and keeps completion available on builds without them.
+
+Open [conditional_modes.sv](examples/conditional_modes.sv) to see how the [header](examples/conditional_modes.svh), nested conditions and struct fields interact. Inactive code is dimmed (`comment.inactive`). Turn off filtering for the file to restore normal highlighting across all branches. To test the following configurations, change `defines` in the project settings below.
+
+| Defined macros | Active output | Fields after `sample.` |
+| --- | --- | --- |
+| None | `generic_valid` | `valid`, `channel` |
+| `FPGA` | `fast_valid` | `valid`, `channel` |
+| `FPGA`, `SMALL` | `small_valid` | `valid`, `channel` |
+| `SIM`, `TRACE`, `FPGA` | `wave_valid` | `valid`, `trace_id` |
+
+An open header uses its own starting definitions. An include site also sees macros defined earlier in the including file, so its active branches may differ.
+
 ## Conditional compilation
 
 By default, the server indexes only the active branches of `` `ifdef ``, `` `ifndef ``, `` `elsif ``, `` `else ``, and `` `endif ``, including nested conditions. This affects ports, instance snippets, struct fields, and other declarations. Inside an inactive branch you can still complete compiler directives.
 
 ### Switch filtering on or off
 
-**On** shows only active declarations. **Off** makes all branches available for completion, including code inside an inactive branch. The switch affects editor suggestions only. It does not change the compiler or the HDL files.
+**On** shows only active declarations. **Off** makes all branches available for completion, including code inside an inactive branch. The switch affects highlighting and suggestions only. It does not change the compiler or the HDL files.
 
 | Scope | VS Code Command Palette | Vim and Neovim |
 | --- | --- | --- |
@@ -92,7 +107,7 @@ Keys are exact paths relative to the project root. Each file uses its own settin
 
 ### Define macros and include directories
 
-Add these optional keys to the same `.svls.json` at the project root. The server checks for changes on the next completion request.
+Add these optional keys to the same `.svls.json` at the project root. The server checks for changes on the next highlighting or completion request.
 
 ```json
 {
@@ -176,6 +191,8 @@ pnpm run package
 ```
 
 ## Tests
+
+The Python suite compares port highlighting with completion under 64 combinations of six macros. It also covers 128 nested conditions, cyclic includes, unsaved headers, partial edits, and UTF-16 positions. Expected branches come from the test cases. No external simulator is required.
 
 Build the VS Code client first, then run the integration test from the repository root in PowerShell. The test window closes automatically when the suite finishes.
 

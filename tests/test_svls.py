@@ -163,11 +163,13 @@ class ProtocolTests(unittest.TestCase):
         doc = {"uri": "untitled:top.sv"}
         text = "/* 中文😀 */ $dis"
         messages = [
-            ("initialize", {"capabilities": {}}, 0),
+            ("initialize", {"capabilities": {"workspace": {"semanticTokens": {"refreshSupport": True}}}}, 0),
             ("initialized", {}, None),
             ("textDocument/didOpen", {"textDocument": dict(doc, text="")}, None),
             ("textDocument/didChange", {"textDocument": doc, "contentChanges": [{"text": text}]}, None),
             ("textDocument/completion", {"textDocument": doc, "position": position(text)}, "c"),
+            ("textDocument/semanticTokens/full", {"textDocument": doc}, "tokens"),
+            ("svls/conditionalCompilation", {"uri": doc["uri"], "scope": "file", "action": "off"}, "toggle"),
             ("textDocument/didClose", {"textDocument": doc}, None),
             ("unknown", {}, 2), ("shutdown", {}, 3), ("exit", {}, None),
         ]
@@ -180,10 +182,17 @@ class ProtocolTests(unittest.TestCase):
                                 input=data.getvalue(), capture_output=True, timeout=5, check=True)
         self.assertFalse(result.stderr)
         out = io.BytesIO(result.stdout)
-        self.assertIn("completionProvider", receive(out)["result"]["capabilities"])
+        caps = receive(out)["result"]["capabilities"]
+        self.assertIn("completionProvider", caps)
+        self.assertTrue(caps["semanticTokensProvider"]["full"])
         reply = receive(out)
         self.assertEqual(reply["id"], "c")
         self.assertEqual(reply["result"][0]["label"], "$display")
+        tokens = receive(out)
+        self.assertEqual(tokens["id"], "tokens")
+        self.assertEqual(len(tokens["result"]["data"]), 10)
+        self.assertEqual(receive(out)["method"], "workspace/semanticTokens/refresh")
+        self.assertFalse(receive(out)["result"]["file"])
         self.assertEqual(receive(out)["error"]["code"], -32601)
         self.assertIsNone(receive(out)["result"])
         self.assertIsNone(receive(out))

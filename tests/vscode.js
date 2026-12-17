@@ -54,8 +54,26 @@ async function run() {
     const simulation = await query('`define FEATURE 0\n' + conditional);
     assert(simulation.has('opt_sim') && !simulation.has('opt_hw'));
     const command = name => vscode.commands.executeCommand('svls.' + name);
+    await query(conditional);
+    const legend = await vscode.commands.executeCommand('vscode.provideDocumentSemanticTokensLegend', buffer.uri);
+    const mask = 1 << legend.tokenModifiers.indexOf('inactive');
+    async function inactiveText() {
+      const { data } = await vscode.commands.executeCommand('vscode.provideDocumentSemanticTokens', buffer.uri);
+      let line = 0, column = 0;
+      const inactive = [];
+      for (let i = 0; i < data.length; i += 5) {
+        line += data[i];
+        column = (data[i] ? 0 : column) + data[i + 1];
+        if (data[i + 4] & mask) {
+          inactive.push(buffer.getText(new vscode.Range(line, column, line, column + data[i + 2])));
+        }
+      }
+      return inactive;
+    }
+    assert.deepEqual(await inactiveText(), ['logic opt_sim;']);
     const projectOff = await command('toggleConditionalProject');
     assert.equal(projectOff.project, false);
+    assert.deepEqual(await inactiveText(), []);
     const all = await query(conditional);
     assert(all.has('opt_sim') && all.has('opt_hw'));
     assert((await query('conditional_bus dev(); dev.')).has('trace_valid'));
@@ -71,7 +89,7 @@ async function run() {
     assert(inst?.insertText instanceof vscode.SnippetString);
     assert.match(inst.insertText.value, /\.rst_n\(/);
     assert(!(await query('// alw')).has('always_ff …'));
-    console.log('SVLS: VS Code completions and snippet expansion passed');
+    console.log('SVLS: VS Code semantic highlighting, completion and snippets passed');
   } finally {
     if (vscode.window.activeTextEditor === editor) {
       await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');

@@ -1,5 +1,15 @@
 local M = {}
 
+local function highlights()
+  for _, ft in ipairs({ 'verilog', 'systemverilog' }) do
+    vim.api.nvim_set_hl(0, '@lsp.typemod.comment.inactive.' .. ft, { default = true, link = 'NonText' })
+    vim.api.nvim_set_hl(0, '@lsp.typemod.parameter.readonly.' .. ft, { default = true, link = 'Constant' })
+  end
+end
+
+highlights()
+vim.api.nvim_create_autocmd('ColorScheme', { callback = highlights })
+
 function M.conditional(params)
   local buf = vim.api.nvim_get_current_buf()
   local client = vim.lsp.get_client_by_id(vim.b[buf].svls_attached)
@@ -18,6 +28,9 @@ function M.start(cmd)
     cmd = cmd,
     root_dir = root,
     on_attach = function(client, buf)
+      if vim.bo[buf].filetype == '' then
+        vim.bo[buf].filetype = 'systemverilog'
+      end
       vim.bo[buf].omnifunc = 'v:lua.vim.lsp.omnifunc'
       if vim.lsp.completion and vim.lsp.completion.enable then
         vim.lsp.completion.enable(true, client.id, buf, {

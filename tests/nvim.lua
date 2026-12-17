@@ -6,6 +6,21 @@ assert(id, "svls did not start")
 local client = assert(vim.lsp.get_client_by_id(id))
 assert(vim.wait(5000, function() return client.initialized end), "initialize timeout")
 assert(vim.bo.omnifunc == "v:lua.vim.lsp.omnifunc")
+local function highlighted(inactive)
+  return vim.wait(4000, function()
+    for _, token in ipairs(vim.lsp.semantic_tokens.get_at_pos(0, 3, 14) or {}) do
+      if inactive and token.modifiers.inactive or not inactive and token.type == 'type' then
+        return true
+      end
+    end
+  end)
+end
+vim.api.nvim_buf_set_lines(0, 3, 4, false, {'  `ifdef OFF logic opt; `endif'})
+assert(highlighted(true), 'missing inactive token')
+vim.cmd('SVLSConditionalFile off')
+assert(highlighted(false), 'expected active type on toggle')
+vim.cmd('SVLSConditionalFile reset')
+assert(highlighted(true), 'expected inactive token on reset')
 local function check(prefix, expected, excluded)
   vim.api.nvim_buf_set_lines(0, 13, 14, false, {prefix})
   local params = {
