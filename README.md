@@ -1,23 +1,29 @@
-# svls · SystemVerilog 补全
+# svls · SystemVerilog completion
 
-用 Python 标准库实现的 stdio 语言服务器，支持 VS Code、Neovim 和 Vim。运行时需要 Python 3.10+，无需 pip 或单独安装 Node.js。当前功能集中在 `textDocument/completion`。
+**English** · [简体中文](README.zh-CN.md)
 
-## 获取项目
+svls brings SystemVerilog completion to **VS Code, Neovim, and Vim**. Type `pkts[0].hdr.` to see the fields of a nested struct, or type a module name to generate an instance with named port connections.
+
+The server communicates over stdio and uses the Python 3.10+ standard library. You don't need third-party Python packages or a separate Node.js installation to use it. The supported LSP feature is `textDocument/completion`.
+
+[VS Code](#vs-code) · [Neovim and Vim](#try-neovim-or-vim) · [Struct completion](#struct-completion) · [Tests](#tests)
+
+## Get the project
 
 ```sh
 git clone https://github.com/littlewhi/supportverilog.git
 cd supportverilog
 ```
 
-只使用 VS Code 时，可以直接[下载 VSIX 安装包](https://github.com/littlewhi/supportverilog/raw/refs/heads/main/svls-systemverilog.vsix)。
+If you only use VS Code, you can [download the VSIX directly](https://github.com/littlewhi/supportverilog/raw/refs/heads/main/svls-systemverilog.vsix).
 
 ## VS Code
 
-1. 在 VS Code 1.82+ 中按 **Ctrl+Shift+P**，执行 **Extensions: Install from VSIX...**（从 VSIX 安装），选择 `svls-systemverilog.vsix`。也可以在仓库根目录运行 `code --install-extension ./svls-systemverilog.vsix`。
-2. 在受信任的工程中打开 `.sv`、`.svh`、`.v` 或 `.vh` 文件。右下角的语言模式应显示 SystemVerilog 或 Verilog。扩展内含服务器、基础语法高亮和括号配对。
-3. 输入 `alw` 或 `mod`，从建议菜单中选择带 `…` 的模板。按 **Ctrl+Space** 手动触发，按 **Tab** 跳到下一个占位符。如果系统占用了快捷键，可在命令面板执行 **Trigger Suggest**。
+1. In VS Code 1.82 or later, open the Command Palette and run **Extensions: Install from VSIX...**. Select `svls-systemverilog.vsix`. Alternatively, run `code --install-extension ./svls-systemverilog.vsix` from the repository root.
+2. Open a `.sv`, `.svh`, `.v`, or `.vh` file in a trusted workspace. Check that the language mode in the status bar reads **SystemVerilog** or **Verilog**. The extension includes the server, basic syntax highlighting, and bracket pairing.
+3. Type `alw` or `mod` and choose a snippet marked with `…`. Use **Ctrl+Space** to request suggestions and **Tab** to move between placeholders. If another application uses that shortcut, run **Trigger Suggest** from the Command Palette.
 
-例如，在示例工程输入 `coun` 并选中 `counter instance …`，即可按模块声明生成具名端口连接。默认沿用模块参数值，实例名和各端口连接可逐项修改。
+To try module instantiation, open the [examples](examples) folder. On a new line inside `module top` in [top.sv](examples/top.sv), type `coun` and select `counter instance …`. svls reads the declaration in [counter.sv](examples/counter.sv) and generates the following connections.
 
 ```systemverilog
 counter u_counter (
@@ -27,57 +33,59 @@ counter u_counter (
 );
 ```
 
-如果服务无法启动，在用户设置里将 `svls.pythonPath` 指向 Python 可执行文件，例如 `C:/Python313/python.exe`，再执行 **Developer: Reload Window**。可在输出面板的 **SystemVerilog (SVLS)** 通道查看日志。
+The snippet keeps the module's default parameter values. The example already has a `u_counter` instance. If you keep the new instance, rename it to `u_counter2` and adjust its port connections.
 
-## Neovim 和 Vim 快速试用
+If the server fails to start, set `svls.pythonPath` in your user settings to the Python executable, such as `C:/Python313/python.exe`. Run **Developer: Reload Window** and check **SystemVerilog (SVLS)** in the Output panel.
 
-推荐 Neovim 0.11+，或带 `+job`、`+channel`、`+timers` 和 `utf16idx()` 的 Vim 9.1+。已在 Python 3.13、Neovim 0.12 和 Git for Windows 自带的 Vim 9.2 上测试。
+## Try Neovim or Vim
 
-在仓库根目录执行任一命令即可试用，不会改动现有配置。
+Use Neovim 0.11+ or Vim 9.1+ with `+job`, `+channel`, `+timers`, and `utf16idx()`. The clients have been tested with Python 3.13, Neovim 0.12, and Vim 9.2 from Git for Windows.
+
+Run either command from the repository root to try the plugin without changing your configuration.
 
 ```sh
 nvim -u NONE --cmd "set runtimepath^=." --cmd "runtime plugin/svls.vim" examples/top.sv
 vim -Nu NONE --cmd "set runtimepath^=." --cmd "runtime plugin/svls.vim" examples/top.sv
 ```
 
-在 `module top` 内新起一行，输入 `alw`，稍停后即可看到 `always_comb`、`always_ff` 等候选。也可以依次按 **Ctrl-X、Ctrl-O** 手动补全。用 **Ctrl-N / Ctrl-P** 选择，**Ctrl-Y** 接受，**Ctrl-E** 取消。
+Start a new line inside `module top` and type `alw`. After a short pause, the menu should show `always_comb`, `always_ff`, and other matches. To trigger completion manually, press **Ctrl-X** followed by **Ctrl-O**. Use **Ctrl-N / Ctrl-P** to select an item, **Ctrl-Y** to accept, and **Ctrl-E** to cancel.
 
-| 输入 | 预期候选 |
+| Type | Expected suggestions |
 | --- | --- |
-| `u_counter.` | 实例成员，如 `count`、`rst_n`、`WIDTH` |
-| `counter_pkg::` | 包内的 `state_t`、`IDLE`、`RUN` |
-| `counter #(.` | 可覆盖的参数 `WIDTH` |
-| `counter dut (.clk(clk), .` | 尚未连接的端口 `rst_n` 和 `count` |
+| `u_counter.` | Instance members such as `count`, `rst_n`, and `WIDTH` |
+| `counter_pkg::` | Package members `state_t`, `IDLE`, and `RUN` |
+| `counter #(.` | The overridable parameter `WIDTH` |
+| `counter dut (.clk(clk), .` | The two remaining ports, `rst_n` and `count` |
 | `$dis` | `$display` |
-| `` `if `` | 预处理指令，如 `` `ifdef ``、`` `ifndef `` |
+| `` `if `` | Compiler directives such as `` `ifdef `` and `` `ifndef `` |
 
-## 结构体补全
+## Struct completion
 
-打开 `examples/packets.sv` 试用。包内定义了 `packet_t`，它包含 `header_t hdr` 和 `logic [31:0] data` 两个字段。
+Open [examples/packets.sv](examples/packets.sv) and try these expressions inside the `initial` block of `packet_demo`. The package defines `packet_t` with two fields, `header_t hdr` and `logic [31:0] data`.
 
-| 输入 | 建议 |
+| Type | Expected suggestions |
 | --- | --- |
-| `pkts[i].` | `hdr`、`data` |
-| `pkts[i].hdr.` | `tag`、`valid`，菜单中显示字段类型和位宽 |
-| `pkts[0] = '{hdr: '0, ` | `data: `，跳过已经填写的 `hdr` |
+| `pkts[0].` | `hdr` and `data` |
+| `pkts[0].hdr.` | `tag` and `valid`, with field types and bit widths |
+| `pkts[0] = '{hdr: '0, ` | `data: ` only, since `hdr` already has a value |
 | `struct packed {logic full;} flags; flags.` | `full` |
 
-三个编辑器里输入 `typ` 可选 `typedef struct …` 生成具名类型，输入 `str` 可选 `struct packed …` 生成内联结构体。数组下标会被跳过以查找元素类型，服务不检查索引或位选是否合法。
+In all three editors, type `typ` and choose `typedef struct …` for a named type, or type `str` and choose `struct packed …` for an inline struct. The server skips indices when resolving the element type. It does not validate array indices or bit selects.
 
-## Neovim 和 Vim 持久启用
+## Configure Neovim and Vim
 
-把仓库根目录加入编辑器的 `runtimepath`。将下面的示例路径换成实际路径，重启后打开 `.sv`、`.svh`、`.v`、`.vh` 文件即可。插件也会响应 `systemverilog` 和 `verilog` 文件类型。
+Add the repository root to your editor's `runtimepath`. These examples assume you cloned it into `~/supportverilog`. Adjust the path if needed, restart the editor, and open a `.sv`, `.svh`, `.v`, or `.vh` file. The plugin also activates for the `systemverilog` and `verilog` file types.
 
-**Neovim** 的 `init.lua`
+**Neovim** with `init.lua`
 
 ```lua
 vim.opt.runtimepath:prepend(vim.fn.expand('~/supportverilog'))
--- 可选，指定解释器或关闭自动弹窗
+-- Optional overrides for the interpreter and automatic suggestions
 -- vim.g.svls_python = 'C:/Python313/python.exe'
 -- vim.g.svls_auto = 0
 ```
 
-**Vim** 的 `vimrc` 或 Neovim 的 `init.vim`
+**Vim** with `vimrc` or **Neovim** with `init.vim`
 
 ```vim
 set nocompatible
@@ -86,11 +94,11 @@ execute 'set runtimepath^=' . fnameescape(expand('~/supportverilog'))
 " let g:svls_auto = 0
 ```
 
-Windows 默认运行 `python`，其他平台优先运行 `python3`。解释器选项只接受可执行文件路径，不带额外参数。客户端会为相关缓冲区设置 `omnifunc`。默认输入至少两个标识符字符后稍停，或输入点号、双冒号、美元符号、反引号时触发补全。关闭自动弹窗后仍可手动触发。
+The default interpreter is `python` on Windows and preferably `python3` elsewhere. The override accepts an executable path without arguments. The plugin sets `omnifunc` for matching buffers. Suggestions appear after a short pause when you type at least two identifier characters, or after a dot, double colon, dollar sign, or backtick. Manual completion still works with automatic suggestions disabled.
 
-### Vim 和 Neovim 模板
+### Snippets in Vim and Neovim
 
-带 `…` 的候选会展开模板，普通候选只插入名称。输入 `typ`，用 **Ctrl-N / Ctrl-P** 选中 `typedef struct …`，按 **Ctrl-Y** 展开。直接输入 `logic ready;` 替换选中的字段，按 **Tab** 修改类型名为 `packet_t`，再按 **Tab** 到达模板末尾。
+Items marked with `…` expand into snippets. Plain items insert only the name. Type `typ`, use **Ctrl-N / Ctrl-P** to select `typedef struct …`, and press **Ctrl-Y**. Replace the selected field with `logic ready;`, press **Tab**, enter `packet_t`, and press **Tab** again to finish.
 
 ```systemverilog
 typedef struct packed {
@@ -98,36 +106,36 @@ typedef struct packed {
 } packet_t;
 ```
 
-Vim 客户端自带本项目模板所需的编号占位符支持，无需安装额外的 snippet 插件。**Tab** 前进，**Shift-Tab** 后退，**Esc** 退出。离开占位符时会同步重复引用，例如 `for` 模板中的循环变量。模板结束后恢复原来的按键映射。Neovim 使用内置的模板引擎。
+Vim handles numbered placeholders without an extra snippet plugin. Press **Tab** to advance, **Shift-Tab** to go back, and **Esc** to exit. Leaving a placeholder updates repeated references, such as the loop variable in a `for` snippet. Vim restores your previous mappings when the snippet ends. Neovim uses its built-in snippet engine.
 
-其他 LSP 客户端可直接以 `python /path/to/svls.py` 为启动命令，使用标准输入输出，支持 snippet 的客户端会收到模板。已有 LSP 管理插件时选择一种接入方式，避免重复启动。
+For another LSP client, launch `python /path/to/svls.py` over stdio. Clients that advertise snippet support receive templates. If you use an LSP manager, configure only one integration to avoid starting duplicate servers.
 
-## 索引和限制
+## Indexing and limitations
 
-- VS Code 使用打开的工作区文件夹，单独打开文件时扫描所在目录。Neovim 和 Vim 向上寻找最近的 `.git` 或空文件 `.svls-root`，找不到则使用当前文件所在目录。多目录工程可在共同根目录创建 `.svls-root`。
-- 初始化时递归扫描最多 1500 个 HDL 文件，每个最多 2 MB。跳过隐藏目录、`build`、`obj_dir`、`vendor`、`node_modules` 和 `__pycache__`。大型工程首次请求可能等待扫描完成。
-- 打开的缓冲区优先使用未保存内容。VS Code 会监听工作区内 HDL 文件变化。Neovim 和 Vim 用户可打开或重新加载外部改动的依赖以刷新索引。
-- 轻量解析器识别常见的模块、端口、参数、信号、函数、任务、包导入、类、接口、枚举、结构体和宏定义。按大小写匹配前缀，在注释和字符串内抑制补全。
-- 未实现完整预处理、宏展开、编译顺序、继承和复杂类型推导。条件编译、同名定义、复杂作用域可能造成漏报或多报。当前不提供语法诊断、跳转或重构。
+- VS Code uses the open workspace folders or the file's directory for a standalone file. Neovim and Vim look upward for the nearest `.git` or `.svls-root`, falling back to the file's directory. For a project spread across several directories, create an empty `.svls-root` at their common root.
+- The initial scan indexes up to 1,500 HDL files of up to 2 MB each. It skips hidden directories, `build`, `obj_dir`, `vendor`, `node_modules`, and `__pycache__`. The first request may take longer in a large project.
+- Unsaved buffers take precedence over files on disk. VS Code watches HDL files in the workspace. In Neovim or Vim, open or reload dependencies changed by external tools to refresh the index.
+- The lightweight parser recognizes common modules, ports, parameters, signals, functions, tasks, package imports, classes, interfaces, enums, structs, and macro definitions. Prefix matching is case-sensitive. The server suppresses suggestions inside comments and strings.
+- The parser does not fully handle preprocessing, macro expansion, compilation order, inheritance, or complex type inference. Conditional compilation, duplicate names, and nested scopes can lead to missing or extra suggestions. Diagnostics, go-to-definition, and refactoring are outside the current feature set.
 
-## 从源码构建 VS Code 扩展
+## Build the VS Code extension
 
-构建使用 Node.js 24 和 pnpm 11。在仓库根目录运行以下命令。安装现成 VSIX 时无需执行。
+The build uses Node.js 24 and pnpm 11. Run these commands from the repository root. Skip this step if you use the prebuilt VSIX.
 
 ```sh
 pnpm install --frozen-lockfile --ignore-scripts
 pnpm run package
 ```
 
-## 验证
+## Tests
 
-VS Code 集成测试需要先构建客户端。在仓库根目录使用 PowerShell 运行以下命令，扩展测试窗口将在结束后自动关闭。
+Build the VS Code client first, then run the integration test from the repository root in PowerShell. The test window closes automatically when the suite finishes.
 
 ```powershell
 code --user-data-dir "$env:TEMP/svls-code-test-data" --extensions-dir "$env:TEMP/svls-code-test-extensions" --disable-extensions --extensionDevelopmentPath="$PWD" --extensionTestsPath="$PWD/tests/vscode.js" "$PWD/examples" --wait
 ```
 
-在仓库根目录运行。最后两条命令会模拟输入并检查自动候选菜单，Vim 的自动测试需要交互终端。
+Run the following tests from the repository root. Substitute `python3` for `python` if needed. The last two commands simulate typing and inspect the completion menu. The Vim menu test requires an interactive terminal.
 
 ```sh
 python -m unittest discover -s tests -v
@@ -138,4 +146,4 @@ nvim --headless -u NONE -i NONE -n -c "luafile tests/auto.lua"
 vim -Nu NONE -i NONE -n -N -S tests/auto.vim
 ```
 
-协议和客户端接口可参考 [LSP 规范](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/)、[Neovim LSP 帮助](https://neovim.io/doc/user/lsp/) 和 [Vim LSP channel 帮助](https://vimhelp.org/channel.txt.html#language-server-protocol)。
+For protocol and editor details, see the [LSP specification](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/), [Neovim LSP documentation](https://neovim.io/doc/user/lsp/), and [Vim LSP channel documentation](https://vimhelp.org/channel.txt.html#language-server-protocol).
