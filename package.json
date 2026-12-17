@@ -2,7 +2,7 @@
   "name": "svls-systemverilog",
   "displayName": "SVLS – SystemVerilog Completion",
   "description": "SystemVerilog syntax templates, scope-aware completions, ports, parameters and macros via a bundled Python language server.",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "publisher": "local-svls",
   "repository": { "type": "git", "url": "https://github.com/littlewhi/supportverilog.git" },
   "engines": { "vscode": "^1.82.0" },
@@ -13,6 +13,28 @@
     "virtualWorkspaces": { "supported": false }
   },
   "contributes": {
+    "commands": [
+      {
+        "command": "svls.toggleConditionalProject",
+        "title": "SVLS: Toggle Conditional Compilation (Project)",
+        "enablement": "editorLangId == systemverilog || editorLangId == verilog"
+      },
+      {
+        "command": "svls.toggleConditionalFile",
+        "title": "SVLS: Toggle Conditional Compilation (Current File)",
+        "enablement": "editorLangId == systemverilog || editorLangId == verilog"
+      },
+      {
+        "command": "svls.resetConditionalProject",
+        "title": "SVLS: Reset Conditional Compilation (Project)",
+        "enablement": "editorLangId == systemverilog || editorLangId == verilog"
+      },
+      {
+        "command": "svls.resetConditionalFile",
+        "title": "SVLS: Reset Conditional Compilation (Current File)",
+        "enablement": "editorLangId == systemverilog || editorLangId == verilog"
+      }
+    ],
     "languages": [
       {
         "id": "systemverilog",

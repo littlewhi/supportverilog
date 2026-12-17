@@ -48,9 +48,9 @@ def identifier(word):
 
 
 class Document:
-    def __init__(self, text, defines=(), loader=None, path=None):
+    def __init__(self, text, defines=(), loader=None, path=None, filter_for=None):
         self.text = text
-        self.pre = Preprocessor(defines, loader)
+        self.pre = Preprocessor(defines, loader, filter_for)
         self.source = self.pre.run(text, path)
         self.macros = {name: Symbol("`" + name, "macro", 21) for name in self.pre.defined}
         self.ignored = []

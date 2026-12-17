@@ -45,12 +45,55 @@ def disk_text(path):
     return None
 
 
+class ConditionalSettings:
+    """File settings take precedence over project defaults at either layer."""
+
+    def __init__(self):
+        self.default = True
+        self.files = {}
+        self.session = {}
+
+    def configure(self, root, settings):
+        default = settings.get("conditionalCompilation", True)
+        files = settings.get("conditionalCompilationFiles", {})
+        if not isinstance(default, bool) or not isinstance(files, dict):
+            raise ValueError("expected a conditionalCompilation boolean and a conditionalCompilationFiles object")
+        overrides = {}
+        for name, enabled in files.items():
+            relative = Path(name.replace("\\", "/"))
+            if (not relative.parts or relative.anchor or ".." in relative.parts
+                    or "\0" in name or not isinstance(enabled, bool)):
+                raise ValueError("file overrides require project-relative paths and boolean values")
+            overrides[root / relative] = enabled
+        self.default, self.files = default, overrides
+
+    def enabled(self, path):
+        default = self.session.get(None, self.default)
+        return self.session.get(path, self.files.get(path, default))
+
+    def change(self, path, scope, action):
+        if scope not in ("project", "file"):
+            raise ValueError("expected project or file scope")
+        target = path if scope == "file" else None
+        if action == "reset":
+            self.session.pop(target, None)
+        elif action == "toggle":
+            self.session[target] = not self.enabled(target)
+        elif action in ("on", "off"):
+            self.session[target] = action == "on"
+        elif action != "status":
+            raise ValueError("expected on, off, toggle, reset or status")
+        return {"project": self.enabled(None), "file": self.enabled(path),
+                "overridden": path in self.files or path in self.session}
+
+
 class Project:
     def __init__(self, root):
         self.root = root
         self.resolved_root = root.resolve()
         self.defines = set()
         self.dirs = []
+        self.conditional = ConditionalSettings()
         self.version = None
         self.refresh()
 
@@ -75,6 +118,7 @@ class Project:
             names = {item.partition("=")[0] for item in defines}
             if not all(re.fullmatch(IDENT, name) for name in names):
                 raise ValueError("invalid macro name")
+            self.conditional.configure(self.root, settings)
             self.defines = names
             self.dirs = dirs
         except ValueError as exc:
@@ -89,6 +133,7 @@ class Workspace:
         self.index = {}
         self.projects = {}
         self.dirty = set()
+        self.standalone = ConditionalSettings()
 
     def project(self, path):
         if isinstance(path, Path):
@@ -102,7 +147,7 @@ class Workspace:
     def parse(self, path, text):
         project = self.project(path)
         if not project:
-            return Document(text)
+            return Document(text, path=path, filter_for=self.standalone.enabled)
 
         def load(parent, name, dependencies, active):
             if Path(name).anchor or "\0" in name:
@@ -129,7 +174,27 @@ class Workspace:
                     return target, source
             return None
 
-        return Document(text, project.defines, load, path)
+        return Document(text, project.defines, load, path, project.conditional.enabled)
+
+    def refresh_projects(self):
+        for project in self.projects.values():
+            if project.refresh():
+                self.dirty.update(name for name in self.index if self.project(name) is project)
+
+    def conditional(self, path, scope, action):
+        self.refresh_projects()
+        project = self.project(path)
+        settings = project.conditional if project else self.standalone
+        before = settings.enabled(path if scope == "file" else None)
+        result = settings.change(path, scope, action)
+        if before != result[scope]:
+            if scope == "project":
+                self.dirty.update(name for name in self.index if self.project(name) is project)
+            else:
+                self.invalidate(path)
+                if path in self.index:
+                    self.dirty.add(path)
+        return result
 
     def invalidate(self, path):
         # Includes are recorded transitively, including unresolved candidates.
@@ -182,9 +247,7 @@ class Workspace:
     def completion(self, path, position, snippets, trigger=None):
         if path not in self.open:
             return []
-        for project in self.projects.values():
-            if project.refresh():
-                self.dirty.update(name for name in self.index if self.project(name) is project)
+        self.refresh_projects()
         for name in self.dirty:
             if name in self.open:
                 self.index.pop(name, None)
@@ -234,6 +297,8 @@ class Server:
         if method == "shutdown":
             self.shutdown = True
             return
+        if method == "svls/conditionalCompilation":
+            return self.workspace.conditional(key(params["uri"]), params["scope"], params["action"])
         if method == "workspace/didChangeWatchedFiles":
             for change in params["changes"]:
                 path = local_path(change["uri"])

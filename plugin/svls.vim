@@ -31,6 +31,24 @@ function! s:changed() abort
   let b:svls_timer = timer_start(punctuation ? 25 : 100, Callback)
 endfunction
 
+function! s:conditional(scope, arg) abort
+  let action = empty(a:arg) ? 'toggle' : tolower(a:arg)
+  if index(['on', 'off', 'toggle', 'reset', 'status'], action) < 0
+    echoerr 'SVLS: use on, off, toggle, reset or status'
+    return
+  endif
+  let params = #{scope: a:scope, action: action}
+  let result = has('nvim') ? luaeval("require('svls').conditional(_A)", params)
+        \ : svls#conditional(params)
+  if empty(result)
+    echoerr 'SVLS: no reply from the language server'
+    return
+  endif
+  echo printf('SVLS conditional compilation: project %s, file %s%s',
+        \ result.project ? 'on' : 'off', result.file ? 'on' : 'off',
+        \ result.overridden ? ' (override)' : '')
+endfunction
+
 function! s:attach() abort
   if &buftype !=# '' || exists('b:svls_attached')
     return
@@ -41,6 +59,8 @@ function! s:attach() abort
   else
     call svls#attach(cmd)
   endif
+  command! -buffer -nargs=? SVLSConditional call <SID>conditional('project', <q-args>)
+  command! -buffer -nargs=? SVLSConditionalFile call <SID>conditional('file', <q-args>)
   if get(g:, 'svls_auto', 1) && (!has('nvim') || has('nvim-0.11'))
     setlocal completeopt+=menuone,noselect
     autocmd svls TextChangedI <buffer> call s:changed()

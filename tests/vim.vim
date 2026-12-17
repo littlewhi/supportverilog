@@ -20,6 +20,17 @@ call Check('  $dis', '$display')
 call Check('  `if', '`ifdef else …')
 call Check('  `ifdef FEATURE logic opt_sim; `else logic opt_hw; `endif opt_', 'opt_hw', 'opt_sim')
 call Check('  conditional_bus dev(); dev.', 'hw_valid', 'trace_valid')
+let s:branch = '  `ifdef FEATURE logic opt_sim; `else logic opt_hw; `endif opt_'
+SVLSConditional off
+call Check('  conditional_bus dev(); dev.', 'trace_valid')
+call Check(s:branch, 'opt_sim')
+SVLSConditionalFile on
+call Check(s:branch, 'opt_hw', 'opt_sim')
+call Check('  conditional_bus dev(); dev.', 'sim_valid')
+SVLSConditionalFile reset
+call Check(s:branch, 'opt_sim')
+SVLSConditional reset
+call Check(s:branch, 'opt_hw', 'opt_sim')
 call Check('  counter_pkg::I', 'IDLE')
 call Check('  /* 中文😀 */ u_counter.co', 'count')
 call Check('  counter dut (.rs', 'rst_n')

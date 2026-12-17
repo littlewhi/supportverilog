@@ -82,6 +82,12 @@ function! s:request() abort
   return #{method: 'textDocument/completion', params: params}
 endfunction
 
+function! svls#conditional(params) abort
+  call s:sync()
+  let req = #{method: 'svls/conditionalCompilation', params: extend(a:params, #{uri: b:svls_uri})}
+  return get(ch_evalexpr(b:svls_job, req, #{timeout: 3000}), 'result', {})
+endfunction
+
 function! s:word(item) abort
   let entry = #{word: a:item.insertText, abbr: a:item.label, menu: a:item.detail}
   if get(a:item, 'insertTextFormat', 1) == 2

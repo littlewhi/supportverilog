@@ -59,9 +59,38 @@ vim -Nu NONE --cmd "set runtimepath^=." --cmd "runtime plugin/svls.vim" examples
 
 ## 条件编译
 
-服务支持 `` `ifdef ``、`` `ifndef ``、`` `elsif ``、`` `else ``、`` `endif `` 及其嵌套写法。端口、例化模板、结构体字段等只显示生效分支中的声明。在未启用的分支中仍能补全编译指令。
+服务支持 `` `ifdef ``、`` `ifndef ``、`` `elsif ``、`` `else ``、`` `endif `` 及其嵌套写法。默认只显示生效分支中的端口、例化模板、结构体字段等声明。在未启用的分支中仍能补全编译指令。
 
-三个编辑器共用工程根目录下的可选配置文件 `.svls.json`。保存后，下次请求补全时会自动读取变更。
+### 临时切换条件编译过滤
+
+**开启**时只补全生效的分支。**关闭**时可以补全所有分支里的声明，也可以在原本未生效的代码中触发补全。开关只影响编辑器提示，不修改 HDL 文件或编译器设置。
+
+| 范围 | VS Code 命令面板 | Vim 和 Neovim |
+| --- | --- | --- |
+| 工程总开关 | `SVLS: Toggle Conditional Compilation (Project)` | `:SVLSConditional` |
+| 当前文件 | `SVLS: Toggle Conditional Compilation (Current File)` | `:SVLSConditionalFile` |
+
+打开 Verilog 或 SystemVerilog 文件后执行命令。临时设置在重置或重启服务后失效。VS Code 中选择对应的 **SVLS: Reset Conditional Compilation** 命令即可重置。Vim 和 Neovim 的两个命令均支持 `on`、`off`、`toggle`、`status`、`reset` 参数。例如，`:SVLSConditionalFile off` 显示当前文件的全部分支，`:SVLSConditionalFile reset` 撤销该文件的临时设置。
+
+### 保存工程和文件开关
+
+在工程根目录的 `.svls.json` 中，`conditionalCompilation` 设置工程默认值，`conditionalCompilationFiles` 设置单文件例外。**单文件设置优先于工程默认值**。可以全局开启、个别关闭，也可以全局关闭、个别开启。同一范围内，临时命令优先于保存的配置。
+
+```json
+{
+  "conditionalCompilation": true,
+  "conditionalCompilationFiles": {
+    "rtl/device.sv": false,
+    "include/flags.svh": true
+  }
+}
+```
+
+文件名使用相对于工程根目录的精确路径。每个源文件按自己的设置处理，包含 `` `include `` 引入的头文件。在测试平台里想看到某个模块的所有端口，请关闭**声明该模块的文件**的过滤。删除单文件配置项即可继承工程默认值。关闭过滤时按源码顺序读取各分支，同名声明可能互相覆盖，例化模板也可能同时列出互斥端口。
+
+### 配置宏和头文件目录
+
+以下可选项可以合并到同一个 `.svls.json`。三个编辑器共用该配置，保存后下次请求补全时自动读取变更。
 
 ```json
 {

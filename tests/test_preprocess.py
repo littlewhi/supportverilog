@@ -1,3 +1,5 @@
+from contextlib import redirect_stderr
+from io import StringIO
 import json
 from pathlib import Path
 import tempfile
@@ -115,9 +117,9 @@ class ProjectTests(unittest.TestCase):
             path.parent.mkdir()
         self.ws = Workspace()
 
-    def config(self, *defines):
+    def config(self, *defines, **settings):
         (self.root / ".svls.json").write_text(json.dumps({
-            "defines": list(defines), "includeDirs": ["include"]
+            "defines": list(defines), "includeDirs": ["include"], **settings
         }), encoding="utf8")
 
     def query(self, text=None):
@@ -136,6 +138,84 @@ class ProjectTests(unittest.TestCase):
         self.assertIn(".debug_in(", self.query("dev")["device instance …"]["insertText"])
         self.config()
         self.assertEqual(set(self.query("device dut (.")), {"data_in"})
+
+    def test_global_and_exact_file_switches_reload(self):
+        ports = "(input clk, `ifdef SIM output sim_out `elsif TRACE output trace_out `else output hw_out `endif); endmodule"
+        self.rtl.write_text("module device" + ports)
+        self.top.with_name("device.sv").write_text("module other" + ports)
+        self.ws.scan(self.root)
+        self.assertEqual(set(self.query("device dut (.")), {"clk", "hw_out"})
+        all_ports = {"clk", "sim_out", "trace_out", "hw_out"}
+        self.config("SIM", conditionalCompilation=False)
+        self.assertEqual(set(self.query()), all_ports)
+        snippet = self.query("dev")["device instance …"]["insertText"]
+        for port in all_ports:
+            self.assertIn("." + port + "(", snippet)
+        self.config("SIM", conditionalCompilation=False, conditionalCompilationFiles={"rtl/device.sv": True})
+        self.assertEqual(set(self.query("device dut (.")), {"clk", "sim_out"})
+        self.assertEqual(set(self.query("other dut (.")), all_ports)
+        self.config("SIM", conditionalCompilationFiles={"rtl\\device.sv": False})
+        self.assertEqual(set(self.query("device dut (.")), all_ports)
+        self.assertEqual(set(self.query("other dut (.")), {"clk", "sim_out"})
+        (self.root / ".svls.json").unlink()
+        self.assertEqual(set(self.query()), {"clk", "hw_out"})
+
+    def test_header_switch_applies_at_include_site(self):
+        self.header.write_text("`ifdef SIM int opt_sim; `else int opt_hw; `endif")
+        self.config(conditionalCompilationFiles={"include/flags.svh": False})
+        self.ws.scan(self.root)
+        src = '`include "flags.svh"\n`ifdef SIM int opt_test; `endif\nopt_'
+        self.assertEqual(set(self.query(src)), {"opt_hw", "opt_sim"})
+        self.ws.conditional(self.header, "file", "on")
+        self.assertEqual(set(self.query()), {"opt_hw"})
+        self.ws.conditional(self.top, "file", "off")
+        self.assertEqual(set(self.query()), {"opt_hw", "opt_test"})
+        self.ws.conditional(self.header, "file", "reset")
+        self.assertEqual(set(self.query()), {"opt_hw", "opt_sim", "opt_test"})
+
+    def test_session_settings_and_inactive_cursor(self):
+        self.config()
+        self.ws.scan(self.root)
+        src = "`ifdef MISSING\n`ifndef SUB\nalw"
+        self.assertFalse(self.query(src))
+        self.ws.conditional(self.top, "project", "off")
+        self.assertIn("always_ff", self.query())
+        state = self.ws.conditional(self.top, "file", "toggle")
+        self.assertEqual(state, {"project": False, "file": True, "overridden": True})
+        self.assertFalse(self.query())
+        self.ws.conditional(self.top, "file", "reset")
+        self.assertIn("always_ff", self.query())
+        state = self.ws.conditional(self.top, "project", "reset")
+        self.assertEqual(state, {"project": True, "file": True, "overridden": False})
+        self.assertFalse(self.query())
+        self.assertNotIn("conditionalCompilation", (self.root / ".svls.json").read_text())
+
+    def test_invalid_switch_preserves_previous_configuration(self):
+        self.config(conditionalCompilation=False)
+        self.ws.scan(self.root)
+        self.assertIn("always_ff", self.query("`ifdef OFF\nalw"))
+        for bad in [{"conditionalCompilation": "false"}, {"conditionalCompilationFiles": {"../other.sv": 1}}]:
+            self.config(**bad)
+            with redirect_stderr(StringIO()):
+                self.assertIn("always_ff", self.query())
+
+    def test_unfiltered_fields_nested_branches_and_comments(self):
+        self.config(conditionalCompilation=False)
+        self.ws.scan(self.root)
+        text = """typedef struct packed {
+          `ifdef DEBUG
+            logic dbg;
+            `ifdef DETAIL logic [7:0] count; `endif
+          `else
+            logic fast;
+          `endif
+        } status_t;
+        status_t state;
+        /* 中文 😀 */ state."""
+        items = self.query(text)
+        self.assertEqual(set(items), {"dbg", "count", "fast"})
+        self.assertEqual(items["count"]["textEdit"]["range"]["start"], position(text))
+        self.assertFalse(self.query(text + "fast; // alw"))
 
     def test_nested_unsaved_include_and_close(self):
         self.config()

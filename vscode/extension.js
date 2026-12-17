@@ -26,6 +26,25 @@ async function activate(context) {
     );
     throw err;
   }
+  for (const action of ['toggle', 'reset']) {
+    for (const scope of ['Project', 'File']) {
+      const id = 'svls.' + action + 'Conditional' + scope;
+      context.subscriptions.push(vscode.commands.registerCommand(id, async () => {
+        const doc = vscode.window.activeTextEditor?.document;
+        if (!doc || !['systemverilog', 'verilog'].includes(doc.languageId)) return;
+        const result = await client.sendRequest('svls/conditionalCompilation', {
+          uri: doc.uri.toString(), scope: scope.toLowerCase(), action,
+        });
+        const project = result.project ? 'on' : 'off';
+        const file = result.file ? 'on' : 'off';
+        vscode.window.setStatusBarMessage(
+          'SVLS conditional compilation: project ' + project + ', file ' + file
+          + (result.overridden ? ' (override)' : ''), 5000
+        );
+        return result;
+      }));
+    }
+  }
 }
 
 async function deactivate() {

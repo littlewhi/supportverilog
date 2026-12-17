@@ -61,9 +61,38 @@ Start a new line inside `module top` and type `alw`. After a short pause, the me
 
 ## Conditional compilation
 
-The server indexes only the active branches of `` `ifdef ``, `` `ifndef ``, `` `elsif ``, `` `else ``, and `` `endif ``, including nested conditions. This affects ports, instance snippets, struct fields, and other declarations. Inside an inactive branch you can still complete compiler directives.
+By default, the server indexes only the active branches of `` `ifdef ``, `` `ifndef ``, `` `elsif ``, `` `else ``, and `` `endif ``, including nested conditions. This affects ports, instance snippets, struct fields, and other declarations. Inside an inactive branch you can still complete compiler directives.
 
-To select a build configuration in all three editors, save an optional `.svls.json` at the project root. The server checks for changes on the next completion request.
+### Switch filtering on or off
+
+**On** shows only active declarations. **Off** makes all branches available for completion, including code inside an inactive branch. The switch affects editor suggestions only. It does not change the compiler or the HDL files.
+
+| Scope | VS Code Command Palette | Vim and Neovim |
+| --- | --- | --- |
+| Project default | `SVLS: Toggle Conditional Compilation (Project)` | `:SVLSConditional` |
+| Current file | `SVLS: Toggle Conditional Compilation (Current File)` | `:SVLSConditionalFile` |
+
+Run the command in a Verilog or SystemVerilog buffer. These overrides last until you reset them or restart the server. In VS Code, use the matching **SVLS: Reset Conditional Compilation** command. In Vim and Neovim, both commands accept `on`, `off`, `toggle`, `status`, or `reset`. For example, `:SVLSConditionalFile off` shows all branches in the current file and `:SVLSConditionalFile reset` removes that temporary override.
+
+### Save project defaults
+
+Set `conditionalCompilation` in `.svls.json` to change the project default. Use `conditionalCompilationFiles` for exceptions. A file setting takes precedence over the project default in either direction. At each scope, a temporary command overrides the saved setting.
+
+```json
+{
+  "conditionalCompilation": true,
+  "conditionalCompilationFiles": {
+    "rtl/device.sv": false,
+    "include/flags.svh": true
+  }
+}
+```
+
+Keys are exact paths relative to the project root. Each file uses its own setting, including headers read through `` `include ``. To see all branches of a module from a testbench, turn filtering off for the file that **declares** the module. Remove the file entry to inherit the project default. With filtering off, the parser reads branches in source order. Duplicate names can mask each other, and an instance snippet can list mutually exclusive ports.
+
+### Define macros and include directories
+
+Add these optional keys to the same `.svls.json` at the project root. The server checks for changes on the next completion request.
 
 ```json
 {

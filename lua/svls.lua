@@ -1,5 +1,14 @@
 local M = {}
 
+function M.conditional(params)
+  local buf = vim.api.nvim_get_current_buf()
+  local client = vim.lsp.get_client_by_id(vim.b[buf].svls_attached)
+  if not client or not client.initialized then return nil end
+  params.uri = vim.uri_from_bufnr(buf)
+  local reply = client:request_sync('svls/conditionalCompilation', params, 3000, buf)
+  return reply and reply.result
+end
+
 function M.start(cmd)
   local bufnr = vim.api.nvim_get_current_buf()
   local dir = vim.fs.dirname(vim.api.nvim_buf_get_name(bufnr))

@@ -24,10 +24,11 @@ class Branch:
 
 
 class Preprocessor:
-    def __init__(self, defines=(), loader=None):
+    def __init__(self, defines=(), loader=None, filter_for=None):
         self.initial = set(defines)
         self.defined = self.initial.copy()
         self.loader = loader
+        self.filter_for = filter_for
         self.events = []
         self.inactive = []
         self.insertions = []
@@ -71,6 +72,8 @@ class Preprocessor:
             return text
         if ancestors is None:
             ancestors = (path,)
+        # Resolve each physical file independently, including nested headers.
+        filtering = self.filter_for is None or self.filter_for(path)
         parts, stack = [], []
         active = True
         start = 0
@@ -90,6 +93,12 @@ class Preprocessor:
             pos = start if origin is None else origin
             op = match["test"] or match["simple"] or match["define"]
             name = match["name"] or match["macro"]
+            if not filtering and op in {"ifdef", "ifndef", "elsif", "else", "endif"}:
+                # Alternative final ports and enum values often have no comma
+                # between them. Use one byte of the masked directive as a separator.
+                if op in {"else", "elsif"}:
+                    parts[-1] = "," + parts[-1][1:]
+                continue
             if op in ("ifdef", "ifndef"):
                 chosen = (name in self.defined) == (op == "ifdef")
                 stack.append(Branch(active, chosen))
