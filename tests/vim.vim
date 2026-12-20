@@ -91,6 +91,21 @@ if !empty($SVLS_TEST_YOSYS)
     call svls#timing_jump()
     call assert_equal('timing_leaf.sv', expand('%:t'))
     call assert_equal(5, line('.'))
+    SVLSResources timing_top
+    for attempt in range(1500)
+      if exists('b:svls_rows')
+        break
+      endif
+      sleep 20m
+    endfor
+    call assert_true(exists('b:svls_rows'), 'missing resource report')
+    if exists('b:svls_rows')
+      call assert_true(search('Xilinx 7') > 0 && search('SKY130 HD') > 0)
+      call assert_true(search('timing_top\.u_add') > 0)
+      call svls#timing_jump()
+      call assert_equal('timing_top.sv', expand('%:t'))
+      call assert_equal(8, line('.'))
+    endif
   endif
 endif
 if len(v:errors)

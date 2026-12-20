@@ -55,10 +55,10 @@ async function activate(context) {
   }
   registerSwitches(context, 'Conditional', 'conditionalCompilation', 'conditional compilation');
   registerSwitches(context, 'Diagnostics', 'diagnostics', 'diagnostics');
-  registerTiming(context);
+  registerReports(context);
 }
 
-function registerTiming(context) {
+function registerReports(context) {
   const reports = new Map();
   const scheme = 'svls-timing';
   let serial = 0;
@@ -83,7 +83,7 @@ function registerTiming(context) {
     }),
     vscode.workspace.onDidCloseTextDocument(doc => reports.delete(doc.uri.toString())),
   );
-  async function analyze(selectTop, name) {
+  async function analyze(selectTop, name, resources = false) {
     const editor = vscode.window.activeTextEditor;
     if (!editor || editor.document.uri.scheme !== 'file') {
       return vscode.window.showWarningMessage('请打开工程中的 Verilog 或 SystemVerilog 文件。');
@@ -103,11 +103,15 @@ function registerTiming(context) {
       const result = await vscode.window.withProgress({
         location: vscode.ProgressLocation.Notification,
         title: 'SVLS · Yosys 正在综合 ' + (params.top || '当前模块'),
-      }, () => client.sendRequest('svls/analyzeTiming', params));
-      const report = vscode.Uri.from({ scheme, path: '/' + result.top + ' · ' + (++serial) + '.txt' });
+      }, () => client.sendRequest(resources ? 'svls/analyzeResources' : 'svls/analyzeTiming', params));
+      const title = resources ? '资源' : '时序';
+      const report = vscode.Uri.from({ scheme, path: '/' + result.top + ' · ' + title + ' ' + (++serial) + '.txt' });
       reports.set(report.toString(), result.rows);
       const doc = await vscode.workspace.openTextDocument(report);
       await vscode.window.showTextDocument(doc, { viewColumn: vscode.ViewColumn.Beside, preview: true });
+      if (result.overBudget?.length) {
+        vscode.window.showWarningMessage('SVLS · ' + result.top + ' 超出预算的项目有 ' + result.overBudget.join(', '));
+      }
       return report;
     } catch (error) {
       vscode.window.showErrorMessage('SVLS · 综合失败。' + error.message);
@@ -116,6 +120,8 @@ function registerTiming(context) {
   context.subscriptions.push(
     vscode.commands.registerCommand('svls.analyzeModule', () => analyze(false)),
     vscode.commands.registerCommand('svls.analyzeTop', name => analyze(true, name)),
+    vscode.commands.registerCommand('svls.analyzeResources', () => analyze(false, undefined, true)),
+    vscode.commands.registerCommand('svls.analyzeTopResources', name => analyze(true, name, true)),
   );
 }
 

@@ -64,6 +64,7 @@ function! s:attach() abort
   command! -buffer -nargs=? SVLSDiagnostics call <SID>switch('diagnostics', 'project', <q-args>)
   command! -buffer -nargs=? SVLSDiagnosticsFile call <SID>switch('diagnostics', 'file', <q-args>)
   command! -buffer -nargs=? SVLSTiming call svls#analyze(<q-args>)
+  command! -buffer -nargs=? SVLSResources call svls#analyze(<q-args>, 1)
   if get(g:, 'svls_auto', 1) && (!has('nvim') || has('nvim-0.11'))
     setlocal completeopt+=menuone,noselect
     autocmd svls TextChangedI <buffer> call s:changed()

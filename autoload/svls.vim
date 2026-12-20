@@ -72,16 +72,17 @@ function! svls#problems() abort
   lwindow
 endfunction
 
-function! svls#analyze(top) abort
+function! svls#analyze(top, ...) abort
+  let method = a:0 && a:1 ? 'svls/analyzeResources' : 'svls/analyzeTiming'
   let params = #{top: a:top, position: #{line: line('.') - 1, character: utf16idx(getline('.'), col('.') - 1)}}
   echo 'SVLS: Yosys...'
   if has('nvim')
-    call luaeval("require('svls').analyze(_A)", params)
+    call luaeval("require('svls').analyze(_A[1], _A[2])", [params, method])
     return
   endif
   call s:sync()
   let params.uri = b:svls_uri
-  let req = #{method: 'svls/analyzeTiming', params: params}
+  let req = #{method: method, params: params}
   call ch_sendexpr(b:svls_job, req, #{callback: function('svls#show_timing')})
 endfunction
 
@@ -95,6 +96,11 @@ function! svls#show_timing(channel, reply) abort
   botright vnew
   setlocal buftype=nofile bufhidden=wipe noswapfile nobuflisted nowrap
   let b:svls_rows = a:reply.result.rows
+  if !empty(get(a:reply.result, 'overBudget', []))
+    echohl WarningMsg
+    echomsg 'SVLS: over budget: ' . join(a:reply.result.overBudget, ', ')
+    echohl None
+  endif
   call setline(1, map(copy(b:svls_rows), {_, row -> row.text}))
   setlocal nomodifiable nomodified
   nnoremap <silent><buffer> <CR> :call svls#timing_jump()<CR>

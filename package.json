@@ -1,8 +1,8 @@
 {
   "name": "svls-systemverilog",
   "displayName": "SVLS – SystemVerilog Language Server",
-  "description": "SystemVerilog diagnostics, optional Yosys timing reports, semantic highlighting, conditional compilation, snippets and completion.",
-  "version": "0.7.0",
+  "description": "SystemVerilog diagnostics, optional Yosys timing and resource reports, semantic highlighting, snippets and completion.",
+  "version": "0.8.0",
   "publisher": "local-svls",
   "repository": { "type": "git", "url": "https://github.com/littlewhi/supportverilog.git" },
   "engines": { "vscode": "^1.82.0" },
@@ -21,6 +21,16 @@
       { "id": "inactive", "description": "Code skipped by SystemVerilog conditional compilation" }
     ],
     "commands": [
+      {
+        "command": "svls.analyzeResources",
+        "title": "SVLS: Analyze Resources (Current Module)",
+        "enablement": "editorLangId == systemverilog || editorLangId == verilog"
+      },
+      {
+        "command": "svls.analyzeTopResources",
+        "title": "SVLS: Analyze Resources (Top Module)",
+        "enablement": "editorLangId == systemverilog || editorLangId == verilog"
+      },
       {
         "command": "svls.analyzeModule",
         "title": "SVLS: Analyze Current Module",

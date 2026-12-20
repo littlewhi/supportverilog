@@ -177,6 +177,33 @@ Tested on Ubuntu 24.04 with Yosys 0.33 and its ABC executable. Source discovery 
 
 Set `SVLS_TEST_YOSYS=1` to include real synthesis and report navigation in the tests below.
 
+## FPGA resources and ASIC area
+
+Use the Yosys setup above and open [timing_leaf.sv](examples/timing_leaf.sv). Both commands use the editor snapshot, including unsaved edits.
+
+| Scope | VS Code Command Palette | Vim and Neovim |
+| --- | --- | --- |
+| Module under the cursor | `SVLS: Analyze Resources (Current Module)` | `:SVLSResources` |
+| Selected top and its instances | `SVLS: Analyze Resources (Top Module)`, select `timing_top` | `:SVLSResources timing_top` |
+
+**FPGA** targets Xilinx 7 Series with hierarchy preserved and I/O and clock buffers omitted. With Yosys 0.33, [timing_top.sv](examples/timing_top.sv) uses 64 local LUTs plus 8 in `u_add`, for 72 total. The instance table ranks local LUT counts and shows their share of design LUTs. Follow the file links to the instance or module definition. Each instance contributes once. Only the first 200 instances in traversal order are displayed, while totals cover the full hierarchy.
+
+LUT and FF counts refer to logic LUT and flip-flop primitives. One RAMB36 counts as two BRAM18 units. LUTRAM and shift registers are separate primitive counts. Use the vendor implementation report for final device utilization.
+
+**ASIC** uses a flattened SKY130 HD design and reports standard cells, the flip-flop subset, summed cell area and combinational delay. Area excludes routing, whitespace and power distribution. Since 0.8.0, both reports run `dfflibmap` before ABC, which can change delay estimates for designs with registers. FPGA analysis works without the library. Incomplete counts from black boxes or unmapped cells are excluded from budget checks.
+
+### Resource budgets and comparisons
+
+Add optional limits to the project's `.svls.json`. The following values are examples. No budgets apply by default.
+
+```json
+{
+  "resourceLimits": { "lut": 64, "ff": 16, "dsp": 0, "bram18": 2, "areaUm2": 1500, "delayNs": 5 }
+}
+```
+
+Other keys are `carry4`, `muxf7`, `muxf8`, `lutram`, `srl`, `cells` and `flops`. Counts must be nonnegative integers. Area and delay can be fractional. A warning appears only above the limit. A zero limit prohibits any use. Rerun after an edit to see changes since the previous successful measurement for the same project, top module and Yosys version. Comparisons are kept in memory for the current server session.
+
 ## Struct completion
 
 Open [examples/packets.sv](examples/packets.sv) and try these expressions inside the `initial` block of `packet_demo`. The package defines `packet_t` with two fields, `header_t hdr` and `logic [31:0] data`.

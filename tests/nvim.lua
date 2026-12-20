@@ -76,5 +76,11 @@ if vim.env.SVLS_TEST_YOSYS then
   assert(idx > 0, 'missing instance')
   vim.fn['svls#timing_jump']()
   assert(vim.fn.expand('%:t') == 'timing_leaf.sv' and vim.fn.line('.') == 5, 'wrong source')
+  vim.cmd('SVLSResources timing_top')
+  assert(vim.wait(30000, function() return vim.b.svls_rows ~= nil end), 'missing resource report')
+  assert(vim.fn.search('Xilinx 7') > 0 and vim.fn.search('SKY130 HD') > 0)
+  assert(vim.fn.search('timing_top\\.u_add') > 0)
+  vim.fn['svls#timing_jump']()
+  assert(vim.fn.expand('%:t') == 'timing_top.sv' and vim.fn.line('.') == 8, 'wrong instance')
 end
 vim.cmd("qa!")

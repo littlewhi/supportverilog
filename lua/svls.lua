@@ -19,7 +19,7 @@ function M.switch(params)
   return reply and reply.result
 end
 
-function M.analyze(params)
+function M.analyze(params, method)
   local buf = vim.api.nvim_get_current_buf()
   local client = vim.lsp.get_client_by_id(vim.b[buf].svls_attached)
   if not client or not client.initialized then
@@ -27,7 +27,7 @@ function M.analyze(params)
     return
   end
   params.uri = vim.uri_from_bufnr(buf)
-  client:request('svls/analyzeTiming', params, function(err, result)
+  client:request(method, params, function(err, result)
     if err then vim.notify(err.message, vim.log.levels.ERROR) return end
     vim.fn['svls#show_timing'](0, { result = result })
   end, buf)

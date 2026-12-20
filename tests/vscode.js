@@ -104,9 +104,11 @@ async function run() {
     if (process.env.SVLS_TEST_YOSYS) {
       const leaf = await vscode.workspace.openTextDocument(path.resolve(__dirname, '../examples/timing_leaf.sv'));
       await vscode.window.showTextDocument(leaf, { viewColumn: vscode.ViewColumn.One, preview: false });
+      console.log('SVLS: starting Yosys integration on ' + vscode.window.activeTextEditor.document.uri.scheme);
       const single = await command('analyzeModule');
       assert.equal(single?.scheme, 'svls-timing');
       assert.match(vscode.window.activeTextEditor.document.getText(), /timing_leaf[\s\S]*\d+\.\d+ ns/);
+      console.log('SVLS: single module timing passed');
       await vscode.window.showTextDocument(leaf, vscode.ViewColumn.One);
       const top = await vscode.commands.executeCommand('svls.analyzeTop', 'timing_top');
       assert.equal(top?.scheme, 'svls-timing');
@@ -114,6 +116,22 @@ async function run() {
       assert.match(report.getText(), /timing_top\.u_add/);
       const links = await vscode.commands.executeCommand('vscode.executeLinkProvider', top);
       assert(links.some(link => link.target?.path.endsWith('/timing_leaf.sv') && link.target.fragment === 'L5'));
+      console.log('SVLS: top timing links passed');
+      await vscode.window.showTextDocument(leaf, vscode.ViewColumn.One);
+      const localResources = await command('analyzeResources');
+      assert(localResources);
+      assert.match(vscode.window.activeTextEditor.document.getText(), /timing_leaf[\s\S]*LUT\s+8\b/);
+      console.log('SVLS: single module resources passed');
+      await vscode.window.showTextDocument(leaf, vscode.ViewColumn.One);
+      const resources = await vscode.commands.executeCommand('svls.analyzeTopResources', 'timing_top');
+      assert(resources);
+      const summary = vscode.window.activeTextEditor.document.getText();
+      assert.match(summary, /Xilinx 7[\s\S]*FF\s+8\b[\s\S]*SKY130 HD[\s\S]*μm²/);
+      assert.match(summary, /timing_top\.u_add/);
+      const sources = await vscode.commands.executeCommand('vscode.executeLinkProvider', resources);
+      assert(sources.some(link => link.target?.path.endsWith('/timing_top.sv') && link.target.fragment === 'L8'));
+      assert(sources.some(link => link.target?.path.endsWith('/timing_leaf.sv') && link.target.fragment === 'L1'));
+      console.log('SVLS: FPGA and ASIC resource reports and source links passed');
       await vscode.window.showTextDocument(buffer, vscode.ViewColumn.One);
       console.log('SVLS: Yosys module, hierarchy, delay and source links passed');
     }

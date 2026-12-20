@@ -175,6 +175,33 @@ curl -fL 'https://raw.githubusercontent.com/The-OpenROAD-Project/OpenROAD-flow-s
 
 设置环境变量 `SVLS_TEST_YOSYS=1` 后，文末的测试还会执行真实综合和编辑器报告跳转检查。
 
+## FPGA 资源与 ASIC 面积
+
+使用上面的 Yosys 环境，打开 [timing_leaf.sv](examples/timing_leaf.sv) 试用。两条命令都分析当前编辑器快照，包含尚未保存的改动。
+
+| 分析范围 | VS Code 命令面板 | Vim 和 Neovim |
+| --- | --- | --- |
+| 光标所在模块 | `SVLS: Analyze Resources (Current Module)` | `:SVLSResources` |
+| 指定顶层和子实例 | `SVLS: Analyze Resources (Top Module)`，选择 `timing_top` | `:SVLSResources timing_top` |
+
+**FPGA** 采用 Xilinx 7 系列映射，保留层级，省略 I/O 和时钟缓冲。以 Yosys 0.33 的 [timing_top.sv](examples/timing_top.sv) 为例，顶层自身使用 64 个 LUT，子实例 `u_add` 使用 8 个，总计 72 个。实例表按本层 LUT 数量降序排列，百分比表示该实例占设计总 LUT 的比例。选择文件行号可跳到例化位置或模块定义。重复例化按每个实例累加，最多展示按层级遍历的前 200 个实例，总量包含全部实例。
+
+LUT 统计逻辑查找表原语，FF 统计触发器，DSP48 统计乘加单元。一个 RAMB36 折算为两个 BRAM18。LUTRAM 和 SRL 按原语分别计数。具体器件的最终占用请以厂商工具的实现报告为准。
+
+**ASIC** 使用 SKY130 HD 库展平综合，显示标准单元数、其中的触发器数、单元面积之和及组合延迟。面积不含布线、留白和电源网络。自 0.8.0 起，时序报告和资源报告均在 ABC 映射前执行 `dfflibmap`。有寄存器的设计可能与旧版延迟不同。缺少库时仍可使用 FPGA 报告。遇到黑盒或未映射单元时，相应的不完整统计不参与预算判断。
+
+### 预算与前后对比
+
+在项目根目录 `.svls.json` 中按需添加以下配置。示例限额仅用于演示，默认不设预算。
+
+```json
+{
+  "resourceLimits": { "lut": 64, "ff": 16, "dsp": 0, "bram18": 2, "areaUm2": 1500, "delayNs": 5 }
+}
+```
+
+还可设置 `carry4`、`muxf7`、`muxf8`、`lutram`、`srl`、`cells` 和 `flops`。计数为非负整数，面积和延迟可用小数。超过限额才告警，设为 0 表示不允许使用。修改代码后再次运行，报告会标出同一服务会话、工程、顶层模块和 Yosys 版本下相对上次成功统计的变化。历史仅保存在内存中。
+
 ## 结构体补全
 
 打开 [examples/packets.sv](examples/packets.sv)，在 `packet_demo` 的 `initial` 块里试用。包内定义了 `packet_t`，它包含 `header_t hdr` 和 `logic [31:0] data` 两个字段。

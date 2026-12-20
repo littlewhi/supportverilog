@@ -19,7 +19,7 @@ from .lint import lint
 from .preprocess import IDENT
 from .semantic import LEGEND, semantic_tokens
 from .timing import TimingSettings
-from . import synthesis
+from . import resources, synthesis
 
 
 def local_path(uri):
@@ -103,6 +103,8 @@ class Project:
         self.conditional = SwitchSettings()
         self.diagnostics = SwitchSettings()
         self.timing = TimingSettings()
+        self.resource_limits = {}
+        self.resource_history = {}
         self.macro_args = []
         self.version = None
         self.refresh()
@@ -132,10 +134,12 @@ class Project:
             conditional.configure(self.root, settings, "conditionalCompilation")
             diagnostics.configure(self.root, settings, "diagnostics")
             timing = TimingSettings.parse(settings.get("timing", {}))
+            limits = resources.parse_limits(settings.get("resourceLimits", {}))
             conditional.session = self.conditional.session
             diagnostics.session = self.diagnostics.session
             self.conditional, self.diagnostics = conditional, diagnostics
             self.timing = timing
+            self.resource_limits = limits
             self.macro_args = defines
             self.defines = names
             self.dirs = dirs
@@ -377,15 +381,20 @@ class Server:
             send(sys.stdout.buffer, {"jsonrpc": "2.0", "id": "svls-refresh-" + str(self.refresh_id),
                                      "method": "workspace/semanticTokens/refresh"})
 
-    def analyze(self, request_id, params):
+    def analyze(self, request_id, params, resource_mode):
         if self.analysis and not self.analysis.done():
             raise ValueError("已有综合任务正在运行，请等待完成。")
-        snapshot = synthesis.snapshot(self.workspace, key(params["uri"]), params)
+        path = key(params["uri"])
+        job, files, root = synthesis.snapshot(self.workspace, path, params)
+        project = self.workspace.project(path)
+        limits = project.resource_limits
+        job["resources"] = resource_mode
 
         def run():
             response = {"jsonrpc": "2.0", "id": request_id}
             try:
-                response["result"] = synthesis.report(*snapshot)
+                response["result"] = synthesis.report(job, files, root, limits=limits,
+                                                      history=project.resource_history)
             except Exception as exc:
                 response["error"] = {"code": -32001, "message": str(exc)}
             with OUTPUT_LOCK:
@@ -535,8 +544,8 @@ def main():
             if server.shutdown:
                 raise ValueError("Already shut down")
             with OUTPUT_LOCK:
-                if msg["method"] == "svls/analyzeTiming" and "id" in msg:
-                    server.analyze(msg["id"], msg["params"])
+                if msg["method"] in {"svls/analyzeTiming", "svls/analyzeResources"} and "id" in msg:
+                    server.analyze(msg["id"], msg["params"], msg["method"] == "svls/analyzeResources")
                     continue
                 response["result"] = server.handle(msg["method"], msg.get("params") or {})
         except NotImplementedError:

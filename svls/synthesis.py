@@ -1,4 +1,4 @@
-"""On-demand timing. Snapshot the editor's project before starting a worker."""
+"""On-demand synthesis. Snapshot the editor's project before starting a worker."""
 
 from collections import defaultdict
 from itertools import groupby
@@ -12,6 +12,7 @@ import sys
 from .completion import offset
 from .preprocess import DIRECTIVE, IDENT
 from .yosys_runner import OPS
+from . import resources
 
 
 def module_files(ws, path):
@@ -122,7 +123,7 @@ def run_worker(job):
     cmd += ["-I", "-B", "yosys_runner.py"]
     try:
         run = subprocess.run(cmd, cwd=Path(__file__).parent, input=json.dumps(job).encode(),
-                             capture_output=True, timeout=135,
+                             capture_output=True, timeout=255 if job.get("resources") else 135,
                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except subprocess.TimeoutExpired:
         raise ValueError("综合超时，请检查 WSL 环境或缩小模块范围。") from None
@@ -133,7 +134,7 @@ def run_worker(job):
         raise ValueError("无法运行综合工具，请检查 Python 3、Yosys 和 WSL。 " + error[-400:]) from None
 
 
-def report(job, files, root):
+def report(job, files, root, limits=None, history=None):
     data = run_worker(job)
 
     def original(match):
@@ -151,6 +152,18 @@ def report(job, files, root):
             row.update(path=str(file), line=loc["line"])
             row["text"] += f"    {file.relative_to(root)}:{loc['line']}"
         rows.append(row)
+
+    if job.get("resources"):
+        key = (data["top"], (data.get("fpga") or data["asic"])["tool"])
+        previous = history.get(key, {}) if history is not None else {}
+        summary = resources.render(data, add, limits or {}, previous)
+        for error in ("fpgaError", "asicError"):
+            if error in data:
+                for line in data[error].splitlines()[-4:]:
+                    add(re.sub(r"src\d+\.sv", original, line))
+        if history is not None:
+            history[key] = previous | summary["metrics"]
+        return {"top": data["top"], "rows": rows, **summary}
 
     add(f"SVLS  ·  {data['top']}  |  组合路径分析")
     add(f"{data['tool']}  ·  {len(files)} 个源文件及头文件  ·  编辑器快照")

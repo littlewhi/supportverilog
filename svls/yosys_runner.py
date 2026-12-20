@@ -1,5 +1,6 @@
 """Isolated stdlib worker. Runs inside WSL on Windows, natively elsewhere."""
 
+from collections import Counter
 from graphlib import CycleError, TopologicalSorter
 import json
 from pathlib import Path
@@ -118,6 +119,113 @@ def abc_result(log):
     return result
 
 
+def run_yosys(work, cmd):
+    try:
+        run = subprocess.run(["yosys", "-Q", "-T", "-p", cmd], cwd=work, text=True,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, errors="replace", timeout=120)
+    except subprocess.TimeoutExpired:
+        raise ValueError("Yosys 综合超过 120 秒，已停止。") from None
+    if run.returncode:
+        raise ValueError(run.stdout.strip()[-1000:])
+    return run.stdout
+
+
+def fpga_counts(cells):
+    counts = Counter()
+    for kind, count in cells.items():
+        if re.fullmatch(r"LUT[1-6](_2)?", kind):
+            counts["lut"] += count
+        elif kind.startswith("FD"):
+            counts["ff"] += count
+        elif kind.startswith("DSP48"):
+            counts["dsp"] += count
+        elif kind.startswith(("RAMB18", "RAMB36")):
+            counts["bram18"] += count * (2 if kind.startswith("RAMB36") else 1)
+        elif kind in {"CARRY4", "MUXF7", "MUXF8"}:
+            counts[kind.lower()] += count
+        elif kind.startswith("SRL"):
+            counts["srl"] += count
+        elif kind.startswith("RAM"):
+            counts["lutram"] += count
+    return counts
+
+
+def fpga_usage(netlist, top):
+    """Compute each definition once but charge its full cost for each instantiation."""
+    modules = netlist["modules"]
+    children, local, total = {}, {}, {}
+    pending = [top]
+    unknown = set()
+    while pending:
+        name = pending.pop()
+        if name in local:
+            continue
+        children[name] = []
+        cells = Counter()
+        for instance, cell in modules[name]["cells"].items():
+            kind = cell["type"]
+            definition = modules.get(kind)
+            attrs = definition.get("attributes", {}) if definition else {}
+            if definition and not attrs.get("blackbox") and not attrs.get("whitebox"):
+                pending.append(kind)
+                children[name].append((instance, kind, location(cell)))
+            else:
+                if location(definition or {}) or (not definition and not kind.startswith("$")):
+                    unknown.add(kind)
+                cells[kind] += 1
+        local[name] = fpga_counts(cells)
+    graph = {name: {child for _, child, _ in instances} for name, instances in children.items()}
+    for name in TopologicalSorter(graph).static_order():
+        total[name] = local[name].copy()
+        for _, kind, _ in children[name]:
+            total[name].update(total[kind])
+
+    # Limit the displayed tree only. Repeated instances still count in full.
+    rows = []
+    pending = [(top, top, location(modules[top]))]
+    while pending and len(rows) < 200:
+        path, name, loc = pending.pop()
+        rows.append({"path": path, "local": local[name], "total": total[name],
+                     "definition": location(modules[name]), **loc})
+        for instance, kind, source in reversed(children[name]):
+            pending.append((path + "." + instance, kind, source))
+    return {"tool": netlist["creator"], "rows": rows, "truncated": bool(pending),
+            "unknown": sorted(unknown), "total": total[top]}
+
+
+def asic_usage(stats, top, log):
+    module = stats["modules"]["\\" + top]
+    types = module["num_cells_by_type"]
+    unmapped = [kind for kind in types if not kind.startswith("sky130_fd_sc_hd__")
+                and kind != "$scopeinfo"]
+    cells = sum(n for kind, n in types.items() if kind.startswith("sky130_fd_sc_hd__"))
+    flops = sum(n for kind, n in types.items() if re.match(r"sky130_fd_sc_hd__s?e?df", kind))
+    abc = abc_result(log)
+    return {"tool": stats["creator"], "cells": cells, "flops": flops, "unmapped": unmapped,
+            "areaUm2": None if unmapped else module.get("area", 0 if not cells else None),
+            "delayNs": abc["ns"] if abc and not unmapped else None}
+
+
+def resources(work, read, mapped, top, has_lib):
+    # Independent designs: XC7 keeps instance boundaries, SKY130 optimizes across them.
+    result = {"top": top, "hasLib": has_lib}
+    try:
+        run_yosys(work, read + f"synth_xilinx -family xc7 -top {top} -noiopad -noclkbuf; "
+                  "write_json fpga.json")
+        result["fpga"] = fpga_usage(json.loads((work / "fpga.json").read_bytes()), top)
+    except (ValueError, KeyError) as exc:
+        result["fpgaError"] = str(exc)
+    if has_lib:
+        try:
+            log = run_yosys(work, mapped + "; tee -o area.json stat -liberty cells.lib -json")
+            result["asic"] = asic_usage(json.loads((work / "area.json").read_bytes()), top, log)
+        except (ValueError, KeyError) as exc:
+            result["asicError"] = str(exc)
+    if "fpga" not in result and "asic" not in result:
+        raise ValueError(result["fpgaError"])
+    return result
+
+
 def synthesize(job, work):
     top = job["top"]
     if not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9$]*", top):
@@ -129,21 +237,21 @@ def synthesize(job, work):
     if not all(name in job["files"] for name in job["units"]):
         raise ValueError("缺少源文件。")
     units = " ".join(job["units"])
-    cmd = (f"read_verilog -sv -defer {units}; hierarchy -check -top {top}; "
-           "proc; flatten; opt; check -assert; write_json rtl.json")
+    read = f"read_verilog -sv -defer {units}; "
     has_lib = LIB.is_file()
     if has_lib:
         (work / "cells.lib").symlink_to(LIB)
         (work / "load.constr").write_text("set_driving_cell sky130_fd_sc_hd__buf_1\nset_load 10.0\n")
-        cmd += f"; synth -top {top} -noabc; abc -liberty cells.lib -constr load.constr"
-    run = subprocess.run(["yosys", "-Q", "-T", "-p", cmd], cwd=work, text=True,
-                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, errors="replace", timeout=120)
-    if run.returncode:
-        raise ValueError(run.stdout.strip()[-1000:])
+    rtl = read + f"hierarchy -check -top {top}; proc; flatten; opt; check -assert; "
+    mapping = (f"synth -top {top} -noabc; dfflibmap -liberty cells.lib; "
+               "abc -liberty cells.lib -constr load.constr")
+    if job.get("resources"):
+        return resources(work, read, rtl + mapping, top, has_lib)
+    log = run_yosys(work, rtl + "write_json rtl.json; " + (mapping if has_lib else ""))
     data = json.loads((work / "rtl.json").read_bytes())
     module = data["modules"][top]
     return {"top": top, "tool": data["creator"], "hasLib": has_lib,
-            "abc": abc_result(run.stdout) if has_lib else None,
+            "abc": abc_result(log) if has_lib else None,
             "paths": structural_paths(module, top)}
 
 
@@ -153,8 +261,6 @@ if __name__ == "__main__":
             result = synthesize(json.load(sys.stdin), Path(workdir))
     except FileNotFoundError as exc:
         result = {"error": f"请检查 Yosys 是否已安装并位于 PATH 中。{exc}"}
-    except subprocess.TimeoutExpired:
-        result = {"error": "Yosys 综合超过 120 秒，已停止。"}
     except (OSError, ValueError, KeyError) as exc:
         result = {"error": str(exc)}
     print(json.dumps(result))
