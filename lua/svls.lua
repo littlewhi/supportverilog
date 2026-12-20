@@ -10,13 +10,27 @@ end
 highlights()
 vim.api.nvim_create_autocmd('ColorScheme', { callback = highlights })
 
-function M.conditional(params)
+function M.switch(params)
   local buf = vim.api.nvim_get_current_buf()
   local client = vim.lsp.get_client_by_id(vim.b[buf].svls_attached)
   if not client or not client.initialized then return nil end
   params.uri = vim.uri_from_bufnr(buf)
-  local reply = client:request_sync('svls/conditionalCompilation', params, 3000, buf)
+  local reply = client:request_sync('svls/' .. params.feature, params, 3000, buf)
   return reply and reply.result
+end
+
+function M.analyze(params)
+  local buf = vim.api.nvim_get_current_buf()
+  local client = vim.lsp.get_client_by_id(vim.b[buf].svls_attached)
+  if not client or not client.initialized then
+    vim.notify('SVLS is not ready', vim.log.levels.WARN)
+    return
+  end
+  params.uri = vim.uri_from_bufnr(buf)
+  client:request('svls/analyzeTiming', params, function(err, result)
+    if err then vim.notify(err.message, vim.log.levels.ERROR) return end
+    vim.fn['svls#show_timing'](0, { result = result })
+  end, buf)
 end
 
 function M.start(cmd)

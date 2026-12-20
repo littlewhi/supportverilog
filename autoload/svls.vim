@@ -32,10 +32,91 @@ function! s:notify(job, method, params) abort
   call ch_sendexpr(a:job, #{method: a:method, params: a:params})
 endfunction
 
+function! s:diagnostics(channel, msg) abort
+  if type(a:msg) != v:t_dict || get(a:msg, 'method', '') !=# 'textDocument/publishDiagnostics'
+    return
+  endif
+  let data = a:msg.params
+  for info in getbufinfo(#{bufloaded: 1})
+    if get(info.variables, 'svls_uri', '') !=# data.uri || get(data, 'version', info.changedtick) != info.changedtick
+      continue
+    endif
+    let problems = []
+    if has('textprop')
+      if empty(prop_type_get('svls_problem'))
+        highlight default svls_problem term=underline cterm=underline gui=undercurl guisp=Orange
+        call prop_type_add('svls_problem', #{highlight: 'svls_problem', combine: 1, priority: 10})
+      endif
+      call prop_remove(#{bufnr: info.bufnr, type: 'svls_problem', all: 1})
+    endif
+    for diag in data.diagnostics
+      let lnum = diag.range.start.line + 1
+      let line = get(getbufline(info.bufnr, lnum), 0, '')
+      let start = byteidxcomp(line, diag.range.start.character, 1)
+      let end = byteidxcomp(line, diag.range.end.character, 1)
+      if start < 0
+        continue
+      endif
+      if has('textprop') && end > start
+        call prop_add(lnum, start + 1, #{bufnr: info.bufnr, type: 'svls_problem', length: end - start})
+      endif
+      call add(problems, #{bufnr: info.bufnr, lnum: lnum, col: start + 1,
+            \ type: diag.severity == 1 ? 'E' : 'W', text: diag.message})
+    endfor
+    call setbufvar(info.bufnr, 'svls_problems', problems)
+  endfor
+endfunction
+
+function! svls#problems() abort
+  call setloclist(0, [], ' ', #{title: 'SVLS', items: get(b:, 'svls_problems', [])})
+  lwindow
+endfunction
+
+function! svls#analyze(top) abort
+  let params = #{top: a:top, position: #{line: line('.') - 1, character: utf16idx(getline('.'), col('.') - 1)}}
+  echo 'SVLS: Yosys...'
+  if has('nvim')
+    call luaeval("require('svls').analyze(_A)", params)
+    return
+  endif
+  call s:sync()
+  let params.uri = b:svls_uri
+  let req = #{method: 'svls/analyzeTiming', params: params}
+  call ch_sendexpr(b:svls_job, req, #{callback: function('svls#show_timing')})
+endfunction
+
+function! svls#show_timing(channel, reply) abort
+  if !has_key(a:reply, 'result')
+    echohl ErrorMsg
+    echomsg 'SVLS: ' . get(get(a:reply, 'error', {}), 'message', 'Yosys failed')
+    echohl None
+    return
+  endif
+  botright vnew
+  setlocal buftype=nofile bufhidden=wipe noswapfile nobuflisted nowrap
+  let b:svls_rows = a:reply.result.rows
+  call setline(1, map(copy(b:svls_rows), {_, row -> row.text}))
+  setlocal nomodifiable nomodified
+  nnoremap <silent><buffer> <CR> :call svls#timing_jump()<CR>
+  nnoremap <silent><buffer> q :close<CR>
+endfunction
+
+function! svls#timing_jump() abort
+  let row = b:svls_rows[line('.') - 1]
+  if has_key(row, 'path')
+    let path = row.path
+    if has('win32unix')
+      let path = substitute(substitute(path, '\\', '/', 'g'), '^\(\a\):/', '/\L\1\E/', '')
+    endif
+    execute 'hide edit ' . fnameescape(path)
+    call cursor(row.line, 1)
+  endif
+endfunction
+
 function! s:open() abort
   let root = b:svls_root
   if !has_key(s:jobs, root) || job_status(s:jobs[root]) !=# 'run'
-    let job = job_start(b:svls_cmd, #{in_mode: 'lsp', out_mode: 'lsp', err_io: 'null'})
+    let job = job_start(b:svls_cmd, #{in_mode: 'lsp', out_mode: 'lsp', err_io: 'null', out_cb: function('s:diagnostics')})
     let caps = #{textDocument: #{completion: #{completionItem: #{snippetSupport: v:true}}}}
     let params = #{processId: getpid(), rootUri: s:uri(root), capabilities: caps}
     let reply = ch_evalexpr(job, #{method: 'initialize', params: params}, #{timeout: 3000})
@@ -84,9 +165,9 @@ function! s:request() abort
   return #{method: 'textDocument/completion', params: params}
 endfunction
 
-function! svls#conditional(params) abort
+function! svls#switch(params) abort
   call s:sync()
-  let req = #{method: 'svls/conditionalCompilation', params: extend(a:params, #{uri: b:svls_uri})}
+  let req = #{method: 'svls/' . a:params.feature, params: extend(a:params, #{uri: b:svls_uri})}
   let result = get(ch_evalexpr(b:svls_job, req, #{timeout: 3000}), 'result', {})
   if a:params.action !=# 'status'
     call s:refresh()
@@ -236,6 +317,7 @@ function! svls#attach(cmd) abort
   call s:open()
   let b:svls_attached = 1
   setlocal omnifunc=svls#complete
+  command! -buffer SVLSProblems call svls#problems()
   augroup svls_buffers
     autocmd! * <buffer>
     autocmd BufLeave,BufWritePost <buffer> call s:sync()

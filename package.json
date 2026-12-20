@@ -1,8 +1,8 @@
 {
   "name": "svls-systemverilog",
-  "displayName": "SVLS – SystemVerilog Completion and Highlighting",
-  "description": "SystemVerilog semantic highlighting, conditional compilation, syntax templates and scope-aware completion.",
-  "version": "0.5.0",
+  "displayName": "SVLS – SystemVerilog Language Server",
+  "description": "SystemVerilog diagnostics, optional Yosys timing reports, semantic highlighting, conditional compilation, snippets and completion.",
+  "version": "0.7.0",
   "publisher": "local-svls",
   "repository": { "type": "git", "url": "https://github.com/littlewhi/supportverilog.git" },
   "engines": { "vscode": "^1.82.0" },
@@ -21,6 +21,36 @@
       { "id": "inactive", "description": "Code skipped by SystemVerilog conditional compilation" }
     ],
     "commands": [
+      {
+        "command": "svls.analyzeModule",
+        "title": "SVLS: Analyze Current Module",
+        "enablement": "editorLangId == systemverilog || editorLangId == verilog"
+      },
+      {
+        "command": "svls.analyzeTop",
+        "title": "SVLS: Analyze Top Module",
+        "enablement": "editorLangId == systemverilog || editorLangId == verilog"
+      },
+      {
+        "command": "svls.toggleDiagnosticsProject",
+        "title": "SVLS: Toggle Diagnostics (Project)",
+        "enablement": "editorLangId == systemverilog || editorLangId == verilog"
+      },
+      {
+        "command": "svls.toggleDiagnosticsFile",
+        "title": "SVLS: Toggle Diagnostics (Current File)",
+        "enablement": "editorLangId == systemverilog || editorLangId == verilog"
+      },
+      {
+        "command": "svls.resetDiagnosticsProject",
+        "title": "SVLS: Reset Diagnostics (Project)",
+        "enablement": "editorLangId == systemverilog || editorLangId == verilog"
+      },
+      {
+        "command": "svls.resetDiagnosticsFile",
+        "title": "SVLS: Reset Diagnostics (Current File)",
+        "enablement": "editorLangId == systemverilog || editorLangId == verilog"
+      },
       {
         "command": "svls.toggleConditionalProject",
         "title": "SVLS: Toggle Conditional Compilation (Project)",

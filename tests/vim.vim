@@ -64,6 +64,35 @@ call assert_equal('  u_counter.count', getline(14))
 call setline(14, '  $dis')
 call feedkeys("14GA\<C-X>\<C-O>\<Esc>", 'xt')
 call assert_equal('  $display', getline(14))
+call setline(14, '  logic loop_a; assign loop_a = ~loop_a;')
+SVLSDiagnosticsFile on
+for attempt in range(100)
+  if !empty(filter(copy(get(b:, 'svls_problems', [])), {_, d -> d.text =~# 'combinational loop'}))
+    break
+  endif
+  sleep 20m
+endfor
+call assert_match('combinational loop', string(get(b:, 'svls_problems', [])))
+call AwaitProperty('problem', match(getline(14), 'loop_a =') + 1)
+SVLSDiagnosticsFile off
+sleep 100m
+call assert_equal([], get(b:, 'svls_problems', []))
+if !empty($SVLS_TEST_YOSYS)
+  SVLSTiming timing_top
+  for attempt in range(750)
+    if exists('b:svls_rows')
+      break
+    endif
+    sleep 20m
+  endfor
+  call assert_true(exists('b:svls_rows'), 'missing timing report')
+  if exists('b:svls_rows')
+    call assert_true(search('timing_top\.u_add') > 0)
+    call svls#timing_jump()
+    call assert_equal('timing_leaf.sv', expand('%:t'))
+    call assert_equal(5, line('.'))
+  endif
+endif
 if len(v:errors)
   echomsg string(v:errors)
   cquit

@@ -53,19 +53,86 @@ async function activate(context) {
     );
     throw err;
   }
+  registerSwitches(context, 'Conditional', 'conditionalCompilation', 'conditional compilation');
+  registerSwitches(context, 'Diagnostics', 'diagnostics', 'diagnostics');
+  registerTiming(context);
+}
+
+function registerTiming(context) {
+  const reports = new Map();
+  const scheme = 'svls-timing';
+  let serial = 0;
+  context.subscriptions.push(
+    vscode.workspace.registerTextDocumentContentProvider(scheme, {
+      provideTextDocumentContent(uri) {
+        return reports.get(uri.toString())?.map(row => row.text).join('\n') || '';
+      },
+    }),
+    vscode.languages.registerDocumentLinkProvider({ scheme }, {
+      provideDocumentLinks(doc) {
+        const links = [];
+        const rows = reports.get(doc.uri.toString()) || [];
+        rows.forEach((row, i) => {
+          if (!row.path) return;
+          const start = row.text.lastIndexOf('    ') + 4;
+          const range = new vscode.Range(i, start, i, row.text.length);
+          links.push(new vscode.DocumentLink(range, vscode.Uri.file(row.path).with({ fragment: 'L' + row.line })));
+        });
+        return links;
+      },
+    }),
+    vscode.workspace.onDidCloseTextDocument(doc => reports.delete(doc.uri.toString())),
+  );
+  async function analyze(selectTop, name) {
+    const editor = vscode.window.activeTextEditor;
+    if (!editor || editor.document.uri.scheme !== 'file') {
+      return vscode.window.showWarningMessage('请打开工程中的 Verilog 或 SystemVerilog 文件。');
+    }
+    const uri = editor.document.uri.toString();
+    const { line, character } = editor.selection.active;
+    try {
+      const params = { uri, position: { line, character } };
+      if (selectTop) {
+        const names = await client.sendRequest('svls/timingModules', { uri });
+        if (!names.length) throw new Error('当前工程中没有可综合的模块。');
+        params.top = typeof name === 'string' ? name : await vscode.window.showQuickPick(names, {
+          title: 'SVLS · 选择综合顶层模块', placeHolder: '输入模块名查找',
+        });
+        if (!params.top) return;
+      }
+      const result = await vscode.window.withProgress({
+        location: vscode.ProgressLocation.Notification,
+        title: 'SVLS · Yosys 正在综合 ' + (params.top || '当前模块'),
+      }, () => client.sendRequest('svls/analyzeTiming', params));
+      const report = vscode.Uri.from({ scheme, path: '/' + result.top + ' · ' + (++serial) + '.txt' });
+      reports.set(report.toString(), result.rows);
+      const doc = await vscode.workspace.openTextDocument(report);
+      await vscode.window.showTextDocument(doc, { viewColumn: vscode.ViewColumn.Beside, preview: true });
+      return report;
+    } catch (error) {
+      vscode.window.showErrorMessage('SVLS · 综合失败。' + error.message);
+    }
+  }
+  context.subscriptions.push(
+    vscode.commands.registerCommand('svls.analyzeModule', () => analyze(false)),
+    vscode.commands.registerCommand('svls.analyzeTop', name => analyze(true, name)),
+  );
+}
+
+function registerSwitches(context, feature, method, label) {
   for (const action of ['toggle', 'reset']) {
     for (const scope of ['Project', 'File']) {
-      const id = 'svls.' + action + 'Conditional' + scope;
+      const id = 'svls.' + action + feature + scope;
       context.subscriptions.push(vscode.commands.registerCommand(id, async () => {
         const doc = vscode.window.activeTextEditor?.document;
         if (!doc || !['systemverilog', 'verilog'].includes(doc.languageId)) return;
-        const result = await client.sendRequest('svls/conditionalCompilation', {
+        const result = await client.sendRequest('svls/' + method, {
           uri: doc.uri.toString(), scope: scope.toLowerCase(), action,
         });
         const project = result.project ? 'on' : 'off';
         const file = result.file ? 'on' : 'off';
         vscode.window.setStatusBarMessage(
-          'SVLS conditional compilation: project ' + project + ', file ' + file
+          'SVLS ' + label + ': project ' + project + ', file ' + file
           + (result.overridden ? ' (override)' : ''), 5000
         );
         return result;

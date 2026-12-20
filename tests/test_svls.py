@@ -185,6 +185,7 @@ class ProtocolTests(unittest.TestCase):
         caps = receive(out)["result"]["capabilities"]
         self.assertIn("completionProvider", caps)
         self.assertTrue(caps["semanticTokensProvider"]["full"])
+        self.assertEqual(receive(out)["params"], {"uri": doc["uri"], "diagnostics": []})
         reply = receive(out)
         self.assertEqual(reply["id"], "c")
         self.assertEqual(reply["result"][0]["label"], "$display")

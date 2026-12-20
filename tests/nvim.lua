@@ -57,6 +57,24 @@ check("  /* 中文😀 */ u_counter.co", "count")
 check("  counter dut (.rs", "rst_n")
 check("  packet_pkg::packet_t pkts[4]; pkts[i].hdr.va", "valid")
 check("  struct packed {logic full;} flags; flags.", "full")
+local function has_loop()
+  for _, diagnostic in ipairs(vim.diagnostic.get(0)) do
+    if diagnostic.code == 'comb-loop' and diagnostic.lnum == 13 then return true end
+  end
+  return false
+end
+vim.api.nvim_buf_set_lines(0, 13, 14, false, {'  logic loop_a; assign loop_a = ~loop_a;'})
+assert(vim.wait(4000, has_loop), 'missing timing warning')
+vim.api.nvim_buf_set_lines(0, 13, 14, false, {'  logic loop_a; assign loop_a = 0;'})
+assert(vim.wait(4000, function() return not has_loop() end), 'stale timing warning')
 assert(check("  packet_pkg::packet_t p; p = '{hdr: '0, da", "data").insertText == "data: ")
 assert(check("  str", "struct packed …").insertTextFormat == 2)
+if vim.env.SVLS_TEST_YOSYS then
+  vim.cmd('SVLSTiming timing_top')
+  assert(vim.wait(15000, function() return vim.b.svls_rows ~= nil end), 'missing timing report')
+  local idx = vim.fn.search('timing_top\\.u_add')
+  assert(idx > 0, 'missing instance')
+  vim.fn['svls#timing_jump']()
+  assert(vim.fn.expand('%:t') == 'timing_leaf.sv' and vim.fn.line('.') == 5, 'wrong source')
+end
 vim.cmd("qa!")

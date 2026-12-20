@@ -58,6 +58,7 @@ class Document:
         self.tokens = []
         self.starts = []
         self.fields = set()
+        self.declarations = {}
         self.pairs = {}
         stack = []
         for match in TOKEN.finditer(self.source):
@@ -166,6 +167,7 @@ class Document:
             sym = Symbol(name, detail, kind, dtype, role, package=package)
             if inline:
                 sym.members = inline.members
+            self.declarations[last] = (owner, sym)
             owner.members[name] = sym
 
     def _until(self, i, stop):

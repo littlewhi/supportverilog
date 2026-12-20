@@ -89,7 +89,35 @@ async function run() {
     assert(inst?.insertText instanceof vscode.SnippetString);
     assert.match(inst.insertText.value, /\.rst_n\(/);
     assert(!(await query('// alw')).has('always_ff …'));
-    console.log('SVLS: VS Code semantic highlighting, completion and snippets passed');
+    async function waitForLoop(expected) {
+      for (let i = 0; i < 100; i++) {
+        const found = vscode.languages.getDiagnostics(buffer.uri).some(d => d.code === 'comb-loop');
+        if (found === expected) return;
+        await new Promise(resolve => setTimeout(resolve, 40));
+      }
+      assert.fail('Expected comb-loop warning present = ' + expected);
+    }
+    await query('logic loop_a; assign loop_a = ~loop_a; endmodule');
+    await waitForLoop(true);
+    await query('logic loop_a; assign loop_a = 0; endmodule');
+    await waitForLoop(false);
+    if (process.env.SVLS_TEST_YOSYS) {
+      const leaf = await vscode.workspace.openTextDocument(path.resolve(__dirname, '../examples/timing_leaf.sv'));
+      await vscode.window.showTextDocument(leaf, { viewColumn: vscode.ViewColumn.One, preview: false });
+      const single = await command('analyzeModule');
+      assert.equal(single?.scheme, 'svls-timing');
+      assert.match(vscode.window.activeTextEditor.document.getText(), /timing_leaf[\s\S]*\d+\.\d+ ns/);
+      await vscode.window.showTextDocument(leaf, vscode.ViewColumn.One);
+      const top = await vscode.commands.executeCommand('svls.analyzeTop', 'timing_top');
+      assert.equal(top?.scheme, 'svls-timing');
+      const report = vscode.window.activeTextEditor.document;
+      assert.match(report.getText(), /timing_top\.u_add/);
+      const links = await vscode.commands.executeCommand('vscode.executeLinkProvider', top);
+      assert(links.some(link => link.target?.path.endsWith('/timing_leaf.sv') && link.target.fragment === 'L5'));
+      await vscode.window.showTextDocument(buffer, vscode.ViewColumn.One);
+      console.log('SVLS: Yosys module, hierarchy, delay and source links passed');
+    }
+    console.log('SVLS: VS Code highlighting, completion, snippets and timing diagnostics passed');
   } finally {
     if (vscode.window.activeTextEditor === editor) {
       await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');

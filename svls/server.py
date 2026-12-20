@@ -1,19 +1,25 @@
 """Small stdio JSON-RPC server. All protocol output is byte framed."""
 
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
 import re
 import sys
+from threading import RLock
 import traceback
 from typing import NamedTuple
 from urllib.parse import urlsplit
 from urllib.request import url2pathname
 
 from .completion import complete, offset
+from .diagnostics import diagnose
 from .index import Document
+from .lint import lint
 from .preprocess import IDENT
 from .semantic import LEGEND, semantic_tokens
+from .timing import TimingSettings
+from . import synthesis
 
 
 def local_path(uri):
@@ -46,7 +52,7 @@ def disk_text(path):
     return None
 
 
-class ConditionalSettings:
+class SwitchSettings:
     """File settings take precedence over project defaults at either layer."""
 
     def __init__(self):
@@ -54,11 +60,11 @@ class ConditionalSettings:
         self.files = {}
         self.session = {}
 
-    def configure(self, root, settings):
-        default = settings.get("conditionalCompilation", True)
-        files = settings.get("conditionalCompilationFiles", {})
+    def configure(self, root, settings, key):
+        default = settings.get(key, True)
+        files = settings.get(key + "Files", {})
         if not isinstance(default, bool) or not isinstance(files, dict):
-            raise ValueError("expected a conditionalCompilation boolean and a conditionalCompilationFiles object")
+            raise ValueError(f"expected a {key} boolean and a {key}Files object")
         overrides = {}
         for name, enabled in files.items():
             relative = Path(name.replace("\\", "/"))
@@ -94,7 +100,10 @@ class Project:
         self.resolved_root = root.resolve()
         self.defines = set()
         self.dirs = []
-        self.conditional = ConditionalSettings()
+        self.conditional = SwitchSettings()
+        self.diagnostics = SwitchSettings()
+        self.timing = TimingSettings()
+        self.macro_args = []
         self.version = None
         self.refresh()
 
@@ -119,7 +128,15 @@ class Project:
             names = {item.partition("=")[0] for item in defines}
             if not all(re.fullmatch(IDENT, name) for name in names):
                 raise ValueError("invalid macro name")
-            self.conditional.configure(self.root, settings)
+            conditional, diagnostics = SwitchSettings(), SwitchSettings()
+            conditional.configure(self.root, settings, "conditionalCompilation")
+            diagnostics.configure(self.root, settings, "diagnostics")
+            timing = TimingSettings.parse(settings.get("timing", {}))
+            conditional.session = self.conditional.session
+            diagnostics.session = self.diagnostics.session
+            self.conditional, self.diagnostics = conditional, diagnostics
+            self.timing = timing
+            self.macro_args = defines
             self.defines = names
             self.dirs = dirs
         except ValueError as exc:
@@ -134,7 +151,8 @@ class Workspace:
         self.index = {}
         self.projects = {}
         self.dirty = set()
-        self.standalone = ConditionalSettings()
+        self.standalone = SwitchSettings()
+        self.diagnostics = SwitchSettings()
 
     def project(self, path):
         if isinstance(path, Path):
@@ -279,6 +297,17 @@ class Workspace:
         documents = self.documents(path)
         return semantic_tokens(self.index[path], documents)
 
+    def checks(self, path):
+        return (self.project(path) or self).diagnostics
+
+    def problems(self, path):
+        self.refresh_projects()
+        if path not in self.open or not self.checks(path).enabled(path):
+            return []
+        documents = self.documents(path)
+        project = self.project(path)
+        return diagnose(self.index[path], documents, project.timing if project else TimingSettings())
+
 
 class Server:
     def __init__(self):
@@ -289,12 +318,81 @@ class Server:
         self.shutdown = False
         self.can_refresh = False
         self.refresh_id = 0
+        self.buffers = {}
+        self.published = {}
+        self.linter = os.environ.get("SVLS_LINTER")
+        self.worker = ThreadPoolExecutor(max_workers=1)
+        self.analysis = None
+        self.generation = 0
+
+    def publish(self, path, diagnostics):
+        uri, version = self.buffers[path]
+        if self.published.get(path) == (version, diagnostics):
+            return
+        self.published[path] = version, diagnostics
+        payload = {"uri": uri, "diagnostics": diagnostics}
+        if version is not None:
+            payload["version"] = version
+        send(sys.stdout.buffer, {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": payload})
+
+    def check_open(self):
+        self.generation += 1
+        for path in self.buffers:
+            self.publish(path, self.workspace.problems(path))
+
+    def deep_check(self, path):
+        ws = self.workspace
+        project = ws.project(path)
+        if (not self.linter or not project or not isinstance(path, Path) or path not in self.buffers
+                or path.suffix.lower() not in {".v", ".sv"} or not ws.checks(path).enabled(path)):
+            return
+        sources = [p for p in ws.index if isinstance(p, Path) and p.suffix.lower() in {".sv", ".v"}
+                   and ws.project(p) is project and p.is_file()]
+        if path not in sources:
+            return
+        sources.sort(key=lambda p: not any(s.detail == "package" for s in ws.index[p].globals.values()))
+        dirs = [(project.root / d).resolve() for d in project.dirs if not Path(d).anchor]
+        dirs = [d for d in dirs if d.is_relative_to(project.resolved_root)] + [project.root]
+        generation = self.generation
+        args = (Path(self.linter), project.root, path, ws.open[path], sources, dirs, project.macro_args)
+        base = self.published[path][1]
+
+        def run():
+            if generation != self.generation:
+                return
+            try:
+                extra = lint(*args)
+            except Exception as exc:
+                print(f"svls: external lint: {exc}", file=sys.stderr)
+                return
+            with OUTPUT_LOCK:
+                if generation == self.generation and not self.shutdown:
+                    self.publish(path, base + extra)
+
+        self.worker.submit(run)
 
     def refresh_tokens(self):
         if self.can_refresh:
             self.refresh_id += 1
             send(sys.stdout.buffer, {"jsonrpc": "2.0", "id": "svls-refresh-" + str(self.refresh_id),
                                      "method": "workspace/semanticTokens/refresh"})
+
+    def analyze(self, request_id, params):
+        if self.analysis and not self.analysis.done():
+            raise ValueError("已有综合任务正在运行，请等待完成。")
+        snapshot = synthesis.snapshot(self.workspace, key(params["uri"]), params)
+
+        def run():
+            response = {"jsonrpc": "2.0", "id": request_id}
+            try:
+                response["result"] = synthesis.report(*snapshot)
+            except Exception as exc:
+                response["error"] = {"code": -32001, "message": str(exc)}
+            with OUTPUT_LOCK:
+                if not self.shutdown:
+                    send(sys.stdout.buffer, response)
+
+        self.analysis = self.worker.submit(run)
 
     def handle(self, method, params):
         if method == "initialize":
@@ -310,7 +408,7 @@ class Server:
                 "serverInfo": {"name": "svls"},
                 "capabilities": {
                     "positionEncoding": "utf-16",
-                    "textDocumentSync": {"openClose": True, "change": 1},
+                    "textDocumentSync": {"openClose": True, "change": 1, "save": True},
                     "semanticTokensProvider": {"legend": LEGEND, "full": True},
                     "completionProvider": {"triggerCharacters": [".", ":", "$", "`", "{", ","]},
                 },
@@ -321,11 +419,22 @@ class Server:
             return
         if method == "shutdown":
             self.shutdown = True
+            self.worker.shutdown(wait=False, cancel_futures=True)
             return
+        if method == "svls/diagnostics":
+            path = key(params["uri"])
+            self.workspace.refresh_projects()
+            result = self.workspace.checks(path).change(path, params["scope"], params["action"])
+            if params["action"] != "status":
+                self.check_open()
+            return result
+        if method == "svls/timingModules":
+            return synthesis.top_names(self.workspace, key(params["uri"]))
         if method == "svls/conditionalCompilation":
             result = self.workspace.conditional(key(params["uri"]), params["scope"], params["action"])
             if params["action"] != "status":
                 self.refresh_tokens()
+                self.check_open()
             return result
         if method == "workspace/didChangeWatchedFiles":
             for change in params["changes"]:
@@ -333,31 +442,47 @@ class Server:
                 if path and path.name != ".svls.json":
                     self.workspace.read(path)
             self.refresh_tokens()
+            self.check_open()
             return
         if method.startswith("textDocument/"):
             doc = params["textDocument"]
             path = key(doc["uri"])
             if method == "textDocument/didOpen":
+                self.buffers[path] = doc["uri"], doc.get("version")
                 affected = self.workspace.update(path, [doc])
                 if not self.roots and isinstance(path, Path) and path.parent not in self.single_file_dirs:
                     self.single_file_dirs.add(path.parent)
                     self.workspace.scan(path.parent)
                 if affected:
                     self.refresh_tokens()
+                self.check_open()
                 return
             if method == "textDocument/didChange":
+                self.buffers[path] = doc["uri"], doc.get("version")
                 if self.workspace.update(path, params["contentChanges"]):
                     self.refresh_tokens()
+                self.check_open()
+                return
+            if method == "textDocument/didSave":
+                self.check_open()
+                self.deep_check(path)
                 return
             if method == "textDocument/didClose":
+                if path in self.buffers:
+                    self.publish(path, [])
+                    del self.buffers[path]
+                    self.published.pop(path, None)
                 self.workspace.open.pop(path, None)
                 self.workspace.index.pop(path, None)
                 self.workspace.dirty.discard(path)
                 if isinstance(path, Path) and self.workspace.read(path):
                     self.refresh_tokens()
+                self.check_open()
                 return
             if method == "textDocument/semanticTokens/full":
                 return self.workspace.tokens(path)
+            if method == "textDocument/diagnostic":
+                return {"kind": "full", "items": self.workspace.problems(path)}
             if method == "textDocument/completion":
                 trigger = params.get("context", {}).get("triggerCharacter")
                 return self.workspace.completion(path, params["position"], self.snippets, trigger)
@@ -380,10 +505,14 @@ def receive(stream):
     return json.loads(stream.read(size))
 
 
+OUTPUT_LOCK = RLock()
+
+
 def send(stream, message):
     body = json.dumps(message, ensure_ascii=False, separators=(",", ":")).encode()
-    stream.write(f"Content-Length: {len(body)}\r\n\r\n".encode() + body)
-    stream.flush()
+    with OUTPUT_LOCK:
+        stream.write(f"Content-Length: {len(body)}\r\n\r\n".encode() + body)
+        stream.flush()
 
 
 def main():
@@ -405,7 +534,11 @@ def main():
         try:
             if server.shutdown:
                 raise ValueError("Already shut down")
-            response["result"] = server.handle(msg["method"], msg.get("params") or {})
+            with OUTPUT_LOCK:
+                if msg["method"] == "svls/analyzeTiming" and "id" in msg:
+                    server.analyze(msg["id"], msg["params"])
+                    continue
+                response["result"] = server.handle(msg["method"], msg.get("params") or {})
         except NotImplementedError:
             response["error"] = {"code": -32601, "message": "Method not found"}
         except (KeyError, TypeError, ValueError) as exc:

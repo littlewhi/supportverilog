@@ -20,6 +20,7 @@ MACRO_ARGUMENT = re.compile(r"`(?:ifdef|ifndef|elsif|undef)[ \t]+$")
 class Branch:
     parent: bool
     taken: bool
+    start: int
     had_else: bool = False
 
 
@@ -32,6 +33,7 @@ class Preprocessor:
         self.events = []
         self.inactive = []
         self.directives = []
+        self.issues = []
         self.insertions = []
         self.dependencies = set()
         self.referenced = set()
@@ -59,6 +61,9 @@ class Preprocessor:
             return ""
         result = self.loader(path, name, self.dependencies, active)
         if not result:
+            if active and len(ancestors) == 1:
+                self.issues.append((pos - len(name) - 1, len(name), "include",
+                                    f'Cannot resolve include "{name}"'))
             return ""
         target, text = result
         self.referenced.add(target)
@@ -105,16 +110,18 @@ class Preprocessor:
                         self.directives.append((*match.span("name" if match["name"] else "macro"), "macro"))
                     elif match["include"]:
                         self.directives.append((match.start("include") - 1, start, "string"))
+            if origin is None and op in {"elsif", "else", "endif"}:
+                if not stack or (op != "endif" and stack[-1].had_else):
+                    self.issues.append((match.start(), len(op) + 1, "directive", f"Unexpected `{op}"))
             if not filtering and op in {"ifdef", "ifndef", "elsif", "else", "endif"}:
                 # Alternative final ports and enum values often have no comma
                 # between them. Use one byte of the masked directive as a separator.
                 if op in {"else", "elsif"}:
                     parts[-1] = "," + parts[-1][1:]
-                continue
             if op in ("ifdef", "ifndef"):
                 chosen = (name in self.defined) == (op == "ifdef")
-                stack.append(Branch(active, chosen))
-                active = active and chosen
+                stack.append(Branch(active, chosen, match.start()))
+                active = not filtering or (active and chosen)
             elif op in ("elsif", "else"):
                 if stack:
                     frame = stack[-1]
@@ -123,7 +130,7 @@ class Preprocessor:
                     )
                     frame.had_else |= op == "else"
                     frame.taken |= chosen
-                    active = frame.parent and chosen
+                    active = not filtering or (frame.parent and chosen)
             elif op == "endif":
                 if stack:
                     active = stack.pop().parent
@@ -141,4 +148,7 @@ class Preprocessor:
                 else:
                     self.defined = self.initial.copy()
         emit(len(text))
+        if origin is None:
+            for frame in stack:
+                self.issues.append((frame.start, 6, "directive", "Missing `endif"))
         return "".join(parts)

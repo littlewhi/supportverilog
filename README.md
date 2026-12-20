@@ -4,7 +4,7 @@
 
 svls brings SystemVerilog completion to **VS Code, Neovim, and Vim**. Type `pkts[0].hdr.` to see the fields of a nested struct, or type a module name to generate an instance with named port connections.
 
-The server communicates over stdio and uses the Python 3.10+ standard library. You don't need third-party Python packages or a separate Node.js installation to use it. It provides `textDocument/completion` and `textDocument/semanticTokens/full`.
+The server communicates over stdio and uses the Python 3.10+ standard library. Completion, semantic highlighting and [RTL timing warnings](#rtl-timing-warnings) require no third-party Python packages or separate Node.js installation.
 
 [VS Code](#vs-code) · [Neovim and Vim](#try-neovim-or-vim) · [Highlighting](#semantic-highlighting) · [Conditional compilation](#conditional-compilation) · [Struct completion](#struct-completion) · [Tests](#tests)
 
@@ -80,7 +80,7 @@ By default, the server indexes only the active branches of `` `ifdef ``, `` `ifn
 
 ### Switch filtering on or off
 
-**On** shows only active declarations. **Off** makes all branches available for completion, including code inside an inactive branch. The switch affects highlighting and suggestions only. It does not change the compiler or the HDL files.
+**On** shows only active declarations. **Off** makes all branches available for completion, including code inside an inactive branch. The switch affects highlighting, suggestions and built-in diagnostics. It does not change the compiler or the HDL files.
 
 | Scope | VS Code Command Palette | Vim and Neovim |
 | --- | --- | --- |
@@ -121,6 +121,61 @@ Try `dut.` inside `conditional_demo` in [conditional.sv](examples/conditional.sv
 - Each source file starts with the project defines. Active `` `define `` and `` `undef `` directives take effect in source order. `` `undefineall `` restores the project defines. A macro in an unrelated file does not select a branch.
 - For `` `include "flags.svh" ``, the server searches the including file's directory, the configured directories in order, then the project root. Paths must stay inside the project. The server follows nested includes and guards against cycles. Each source has a budget of 128 included files, 32 levels including the source, and 4 million included characters.
 - Type `` `if `` for conditional and header guard snippets. After `` `ifdef ``, `` `ifndef ``, `` `elsif ``, or `` `undef ``, request completion to see the macros defined at the cursor.
+
+## RTL timing warnings
+
+SVLS checks dependencies between declared signals in each module as you edit. Open Problems with **Ctrl+Shift+M** in VS Code, run `:lua vim.diagnostic.open_float()` in Neovim, or use `:SVLSProblems` in Vim.
+
+| Warning | Default trigger | Location |
+| --- | --- | --- |
+| `comb-loop` | A combinational path feeds back into itself. The message shows a cycle. | Assignment on the cycle |
+| `logic-depth` | A path reaches 4 levels of operators or conditional selections | Assignment at the path endpoint |
+| `high-fanout` | A signal directly affects 32 distinct assignment targets. Repeated reads count once per target. | Signal declaration |
+
+The example below adds, multiplies, adds and shifts. SVLS reports depth 4 at `result`. Direct connections add no levels. Parallel branches contribute their maximum depth. Register inputs and outputs are separate, so a clocked `q <= q + 1` does not form a combinational loop.
+
+```systemverilog
+always_ff @(posedge clk)
+    result <= ((a + b) * c + d) >> shift;
+```
+
+Set positive integer thresholds in the project’s `.svls.json`. Set `timing.enabled` to `false` to disable just these three checks. The defaults are shown below.
+
+```json
+{
+  "timing": { "enabled": true, "depth": 4, "fanout": 32 }
+}
+```
+
+The checks cover common `assign` statements, `wire` initializers, `always_comb`, `always @*` and edge-triggered assignments. They track whole signals within one module and do not expand instances, function bodies, loops or generate constructs. Complex control flow, partial writes and repeated assignments can produce false positives or missed paths. These source estimates cannot determine actual delays, maximum frequency or setup and hold margins.
+
+## Yosys synthesis and delay reports
+
+Open [timing_leaf.sv](examples/timing_leaf.sv) in a trusted project. Synthesis runs only on request, using a temporary snapshot that includes unsaved changes to open files. Rerun the command after editing.
+
+| Action | VS Code Command Palette | Vim and Neovim |
+| --- | --- | --- |
+| Use the module under the cursor as the root | `SVLS: Analyze Current Module` | `:SVLSTiming` |
+| Pick a project root and expand its children | `SVLS: Analyze Top Module`, select `timing_top` | `:SVLSTiming timing_top` |
+| Follow a source location | Ctrl-click (Cmd-click on macOS) | Press Enter on the line, or q to close the report |
+
+In [timing_top.sv](examples/timing_top.sv), the first structural path goes through the adder in `timing_top.u_add`, the multiplier and the shift before reaching `result.D`. The report preserves available instance and source information across module boundaries. Registers separate paths.
+
+- **Mapped delay** shows one slowest combinational path from ABC and its available bit endpoints. The reference uses SKY130 HD at TT, 1.8 V and 25 °C, with a `buf_1` input driver and 10 fF per output. It excludes routing, register delays and clock constraints. It cannot determine FPGA frequency or setup and hold margins. See the [reference circuits](tools/sky130_reference.md).
+- **RTL paths** rank the longest operator chain per output or register input in the flattened, optimized word-level netlist. Up to ten are shown. Bit selection, bus grouping and optimization can change which path is slowest. The mapped delay applies only to the ABC result. Without the library, structural paths remain available.
+
+Windows uses Python 3 and Yosys in the default WSL distribution. Set `SVLS_WSL_DISTRO` before launching the editor to select another distribution. Linux runs the tools locally. For a fresh Ubuntu installation, run the following inside Ubuntu. The library is separate from the VSIX.
+
+```bash
+sudo apt install yosys python3 curl
+libdir="$HOME/.local/share/svls/sky130hd"
+mkdir -p "$libdir"
+curl -fL 'https://raw.githubusercontent.com/The-OpenROAD-Project/OpenROAD-flow-scripts/40ffad779b405bd9484821dd57b9134705bb8647/flow/platforms/sky130hd/lib/sky130_fd_sc_hd__tt_025C_1v80.lib' -o "$libdir/sky130_fd_sc_hd__tt_025C_1v80.lib"
+```
+
+Tested on Ubuntu 24.04 with Yosys 0.33 and its ABC executable. Source discovery uses indexed module and package references, project-local static includes, and `defines` and `includeDirs` from `.svls.json`. Complex dependencies, dynamic instances, black boxes, external memory initialization files and constructs outside the Yosys `read_verilog -sv` subset can lead to missing paths or synthesis errors.
+
+Set `SVLS_TEST_YOSYS=1` to include real synthesis and report navigation in the tests below.
 
 ## Struct completion
 
@@ -179,7 +234,7 @@ For another LSP client, launch `python /path/to/svls.py` over stdio. Clients tha
 - The initial scan indexes up to 1,500 HDL files of up to 2 MB each. It skips hidden directories, `build`, `obj_dir`, `vendor`, `node_modules`, and `__pycache__`. The first request may take longer in a large project.
 - Unsaved buffers take precedence over files on disk. VS Code watches HDL files in the workspace. In Neovim or Vim, open or reload dependencies changed by external tools to refresh the index.
 - The lightweight parser recognizes common modules, ports, parameters, signals, functions, tasks, package imports, classes, interfaces, enums, structs, and macro definitions. Prefix matching is case-sensitive. The server suppresses suggestions inside comments and strings.
-- Conditions test a single macro name. Macro body expansion, compound conditions, computed include paths, and compiler file lists are unsupported. Duplicate names, inheritance, and complex scopes or types may produce missing or extra suggestions. The server does not provide diagnostics, go-to-definition, or refactoring.
+- Conditions test a single macro name. Macro body expansion, compound conditions, computed include paths, and compiler file lists are unsupported. Duplicate names, inheritance, and complex scopes or types may produce missing or extra suggestions. The server does not provide go-to-definition or refactoring.
 
 ## Build the VS Code extension
 
